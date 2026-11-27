@@ -2,7 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#000000">
 <title>EXNESS REPLAY</title>
 <script src="./vendor/lightweight-charts.js"></script>
 <script src="./data/btcusd.js"></script>
@@ -14,11 +17,14 @@
     padding: 0;
     user-select: none;
     -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent;
   }
   html, body {
-    width: 100vw;
+    width: 100%;
     height: 100vh;
+    height: 100dvh;
     overflow: hidden;
+    overscroll-behavior: none;
     background: #000000;
     color: #9a9a9a;
     font-family: 'JetBrains Mono', 'SF Mono', 'Consolas', monospace;
@@ -26,13 +32,14 @@
     -webkit-font-smoothing: antialiased;
     display: flex;
     flex-direction: column;
+    touch-action: manipulation;
   }
 
   #chart-wrap {
     position: relative;
     flex: 1;
     min-height: 0;
-    width: 100vw;
+    width: 100%;
     background: #000000;
   }
 
@@ -40,6 +47,7 @@
     width: 100%;
     height: 100%;
     background: #000000;
+    touch-action: none;
   }
 
   #hline-controls {
@@ -267,6 +275,270 @@
     pointer-events: none;
     z-index: 15;
     display: none;
+    white-space: nowrap;
+  }
+
+  /* Exness-style Mobile Bottom Dock (hidden on desktop) */
+  #mob-dock { display: none; }
+
+  @media (max-width: 768px) {
+    .edge { width: 100%; }
+    .edge-top {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 4px;
+      padding: max(8px, env(safe-area-inset-top)) 12px 4px;
+    }
+    .edge-top > .row:first-child {
+      display: contents;
+    }
+    .edge-top {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      grid-template-rows: auto auto;
+      align-items: center;
+      row-gap: 4px;
+      column-gap: 8px;
+    }
+    #sym-group { grid-column: 1; grid-row: 1; gap: 4px; }
+    .edge-top > .row:last-child {
+      grid-column: 2;
+      grid-row: 1;
+      justify-content: flex-end;
+      gap: 10px;
+    }
+    #m-wr { display: none; }
+    #tf-group {
+      grid-column: 1 / -1;
+      grid-row: 2;
+      display: flex;
+      overflow-x: auto;
+      scrollbar-width: none;
+      -webkit-overflow-scrolling: touch;
+      gap: 4px;
+      padding: 2px 0;
+    }
+    #tf-group::-webkit-scrollbar { display: none; }
+    .tf-btn {
+      flex: 0 0 auto;
+      font-size: 12px;
+      padding: 5px 8px;
+      position: relative;
+    }
+    .tf-btn.active::after {
+      content: '';
+      position: absolute;
+      left: 8px;
+      right: 8px;
+      bottom: 0;
+      height: 1.5px;
+      background: #ffffff;
+    }
+    .sym-btn { font-size: 14px; font-weight: 600; padding: 4px 6px; }
+    .metric-bright { font-size: 13px; }
+    .metric { font-size: 11px; }
+
+    .edge-bottom { display: none; }
+
+    #pick-hint { top: 82px; font-size: 10px; }
+
+    .hline-del {
+      font-size: 16px;
+      padding: 6px 9px;
+      color: #8a8a8a;
+    }
+
+    #mob-dock {
+      flex: 0 0 auto;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 6px 12px max(12px, env(safe-area-inset-bottom));
+      background: #000000;
+      z-index: 10;
+    }
+
+    .mob-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      color: #5a5a5a;
+      font-variant-numeric: tabular-nums;
+    }
+    .mob-meta-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .mob-meta-right button {
+      font-size: 11px;
+      padding: 4px 6px;
+      color: #787878;
+    }
+    .mob-meta-right button:active { color: #ffffff; transform: scale(0.92); }
+    .mob-meta-right button:disabled { color: #262626; }
+
+    .mob-replay {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      align-items: center;
+      height: 34px;
+    }
+    .mob-replay button {
+      height: 34px;
+      font-size: 18px;
+      color: #8c8c8c;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: transform 0.08s ease, color 0.1s ease;
+    }
+    .mob-replay button:active { color: #ffffff; transform: scale(0.88); }
+    .mob-replay button.active { color: #ffffff; }
+    #m-btn-play { font-size: 13px; }
+
+    /* Authentic Exness Mobile Sell | Lot | Buy Dock */
+    .mob-trade {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      gap: 8px;
+      align-items: stretch;
+      height: 48px;
+    }
+    .mob-exec {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      border-radius: 6px;
+      padding: 4px 8px;
+      transition: transform 0.08s ease, background 0.1s ease;
+    }
+    .mob-exec:active { transform: scale(0.97); }
+    .mob-exec-lbl {
+      font-size: 9px;
+      font-weight: 600;
+      letter-spacing: 0.12em;
+      opacity: 0.75;
+    }
+    .mob-exec-px {
+      font-size: 13px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0.01em;
+    }
+    .mob-sell {
+      background: #1f0a0a;
+      color: #e05a5a;
+    }
+    .mob-sell:active { background: #301010; }
+    .mob-buy {
+      background: #0a1f14;
+      color: #42c27a;
+    }
+    .mob-buy:active { background: #10301f; }
+
+    .mob-lot-step {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #0c0c0c;
+      border-radius: 6px;
+      padding: 0 2px;
+      min-width: 96px;
+    }
+    .mob-lot-step button {
+      width: 28px;
+      height: 44px;
+      font-size: 16px;
+      color: #888888;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .mob-lot-step button:active { color: #ffffff; }
+    #m-in-lot {
+      width: 44px;
+      background: transparent;
+      border: none;
+      outline: none;
+      color: #f0f0f0;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      text-align: center;
+      -moz-appearance: textfield;
+    }
+    #m-in-lot::-webkit-inner-spin-button,
+    #m-in-lot::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+
+    .mob-pos {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      height: 48px;
+      padding: 0 2px;
+      gap: 10px;
+    }
+    .mob-pos-left {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .mob-pos-side {
+      font-size: 10px;
+      color: #787878;
+      letter-spacing: 0.06em;
+    }
+    .mob-pos-pnl {
+      font-size: 16px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+    .mob-pos-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .mob-pos-actions button {
+      height: 38px;
+      padding: 0 12px;
+      font-size: 12px;
+      color: #a3a3a3;
+      background: #0e0e0e;
+      border-radius: 6px;
+    }
+    .mob-pos-actions button.active { color: #ffffff; background: #1e1e1e; }
+    #m-btn-close {
+      background: #1a1a1a;
+      color: #ffffff;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      padding: 0 16px;
+    }
+    #m-btn-close:active { background: #2c2c2c; }
+
+    /* Responsive History Drawer on Mobile */
+    #history-layer {
+      padding: max(18px, env(safe-area-inset-top)) 16px max(20px, env(safe-area-inset-bottom));
+    }
+    .hist-stats {
+      flex-wrap: wrap;
+      gap: 12px;
+      font-size: 11px;
+    }
+    .hist-row {
+      grid-template-columns: 36px 22px 42px 1fr 72px 28px;
+      gap: 6px;
+      padding: 10px 0;
+      font-size: 11px;
+    }
+    .hist-row > span:first-child,
+    .hist-row > span:nth-child(6) { display: none; }
   }
 </style>
 </head>
@@ -356,6 +628,55 @@
       <button id="btn-set-sl" title="Click chart to move SL">SL</button>
       <button id="btn-set-tp" title="Click chart to move TP">TP</button>
       <button class="trade-btn" id="btn-close" title="Close (X)">×</button>
+    </div>
+  </div>
+</div>
+
+<!-- EXNESS-STYLE MOBILE BOTTOM DOCK (<=768px) -->
+<div id="mob-dock">
+  <div class="mob-meta">
+    <span id="mob-time">-- · --</span>
+    <div class="mob-meta-right">
+      <button id="m-btn-line" title="Add horizontal line">—</button>
+      <button id="m-btn-clear" title="Clear lines" disabled>clr</button>
+      <button id="m-btn-risk">1%</button>
+      <button id="m-btn-rr">1:2</button>
+    </div>
+  </div>
+
+  <div class="mob-replay">
+    <button id="m-btn-prev">‹</button>
+    <button id="m-btn-play">▶</button>
+    <button id="m-btn-next">›</button>
+    <button id="m-btn-skip">»</button>
+    <button id="m-btn-jump">⏭</button>
+  </div>
+
+  <div class="mob-trade" id="mob-entry">
+    <button class="mob-exec mob-sell" id="m-btn-sell">
+      <span class="mob-exec-lbl">SELL</span>
+      <span class="mob-exec-px" id="m-px-bid">--</span>
+    </button>
+    <div class="mob-lot-step">
+      <button id="m-lot-dec">−</button>
+      <input id="m-in-lot" type="number" inputmode="decimal" step="0.01" min="0.01" value="0.01">
+      <button id="m-lot-inc">+</button>
+    </div>
+    <button class="mob-exec mob-buy" id="m-btn-buy">
+      <span class="mob-exec-lbl">BUY</span>
+      <span class="mob-exec-px" id="m-px-ask">--</span>
+    </button>
+  </div>
+
+  <div class="mob-pos" id="mob-pos">
+    <div class="mob-pos-left">
+      <span class="mob-pos-side" id="m-pos-side">BUY 0.01</span>
+      <span class="mob-pos-pnl" id="m-pos-pnl">₹0</span>
+    </div>
+    <div class="mob-pos-actions">
+      <button id="m-btn-sl">SL</button>
+      <button id="m-btn-tp">TP</button>
+      <button id="m-btn-close">CLOSE</button>
     </div>
   </div>
 </div>
@@ -995,6 +1316,8 @@
     } else {
       document.getElementById('btn-play').textContent = '⏸';
       document.getElementById('btn-play').classList.add('active');
+      const mp = document.getElementById('m-btn-play');
+      if (mp) { mp.textContent = '⏸'; mp.classList.add('active'); }
       playTimer = setInterval(() => stepForwardBars(1), 450);
     }
   }
@@ -1006,6 +1329,8 @@
     }
     document.getElementById('btn-play').textContent = '▶';
     document.getElementById('btn-play').classList.remove('active');
+    const mp = document.getElementById('m-btn-play');
+    if (mp) { mp.textContent = '▶'; mp.classList.remove('active'); }
   }
 
   // 8. Chart Markers & Price Lines (Minimal Monochrome)
@@ -1060,6 +1385,8 @@
     const list = state.hlines[state.sym] || [];
     const clearBtn = document.getElementById('btn-clear-lines');
     if (clearBtn) clearBtn.disabled = list.length === 0;
+    const mClearBtn = document.getElementById('m-btn-clear');
+    if (mClearBtn) mClearBtn.disabled = list.length === 0;
 
     for (let i = 0; i < list.length; i++) {
       const price = list[i];
@@ -1231,28 +1558,60 @@
     document.getElementById('btn-risk').textContent = `${sz.riskPct}%`;
     document.getElementById('btn-rr').textContent = `1:${sz.rr}`;
     const lotInput = document.getElementById('in-lot');
+    const mLotInput = document.getElementById('m-in-lot');
     const p = state.position;
     lotInput.disabled = Boolean(p);
     lotInput.classList.toggle('custom', !p && state.customLot != null);
     if (document.activeElement !== lotInput) {
       lotInput.value = (p ? p.lot : sz.lot).toFixed(2);
     }
+    if (mLotInput) {
+      mLotInput.disabled = Boolean(p);
+      if (document.activeElement !== mLotInput) {
+        mLotInput.value = (p ? p.lot : sz.lot).toFixed(2);
+      }
+    }
+
+    // Mobile Exness dock sync
+    const mobTimeEl = document.getElementById('mob-time');
+    if (mobTimeEl) mobTimeEl.textContent = `${fmtTs(q.ts).slice(5)} · ${q.spr.toFixed(ds.decimals)}`;
+    const mRisk = document.getElementById('m-btn-risk');
+    if (mRisk) mRisk.textContent = `${sz.riskPct}%`;
+    const mRr = document.getElementById('m-btn-rr');
+    if (mRr) mRr.textContent = `1:${sz.rr}`;
+    const pxBid = document.getElementById('m-px-bid');
+    const pxAsk = document.getElementById('m-px-ask');
+    if (pxBid) pxBid.textContent = q.bid.toFixed(ds.decimals);
+    if (pxAsk) pxAsk.textContent = q.ask.toFixed(ds.decimals);
+    const mPrev = document.getElementById('m-btn-prev');
+    if (mPrev) mPrev.disabled = Boolean(p);
 
     const entryCtrl = document.getElementById('entry-controls');
     const posCtrl = document.getElementById('pos-controls');
+    const mobEntry = document.getElementById('mob-entry');
+    const mobPos = document.getElementById('mob-pos');
     document.getElementById('btn-prev').disabled = Boolean(p);
 
     if (p) {
       entryCtrl.style.display = 'none';
       posCtrl.style.display = 'flex';
+      if (mobEntry) mobEntry.style.display = 'none';
+      if (mobPos) mobPos.style.display = 'flex';
       const pnlINR = getFloatingPnLUSD() * datasets[p.sym].usdinr;
       const symTag = p.sym === state.sym ? '' : `${p.sym.slice(0, 3)} `;
       const infoEl = document.getElementById('m-pos-info');
+      const pnlColor = pnlINR > 0 ? '#4bb578' : pnlINR < 0 ? '#d15252' : '#f0f0f0';
       infoEl.textContent = `${symTag}${p.side} ${fmtSignedINR(pnlINR)}`;
-      infoEl.style.color = pnlINR > 0 ? '#4bb578' : pnlINR < 0 ? '#d15252' : '#f0f0f0';
+      infoEl.style.color = pnlColor;
+      const mSide = document.getElementById('m-pos-side');
+      const mPnl = document.getElementById('m-pos-pnl');
+      if (mSide) mSide.textContent = `${symTag}${p.side} ${p.lot.toFixed(2)} · @${p.entry}`;
+      if (mPnl) { mPnl.textContent = fmtSignedINR(pnlINR); mPnl.style.color = pnlColor; }
     } else {
       entryCtrl.style.display = 'flex';
       posCtrl.style.display = 'none';
+      if (mobEntry) mobEntry.style.display = 'grid';
+      if (mobPos) mobPos.style.display = 'none';
     }
 
     // Active buttons
@@ -1264,6 +1623,10 @@
     });
     document.getElementById('btn-set-sl').classList.toggle('active', pickMode === 'SL');
     document.getElementById('btn-set-tp').classList.toggle('active', pickMode === 'TP');
+    const mSl = document.getElementById('m-btn-sl');
+    const mTp = document.getElementById('m-btn-tp');
+    if (mSl) mSl.classList.toggle('active', pickMode === 'SL');
+    if (mTp) mTp.classList.toggle('active', pickMode === 'TP');
   }
 
   function renderHistory() {
@@ -1345,7 +1708,7 @@
     return bestIdx;
   }
 
-  function hitTestLine(clientY) {
+  function hitTestLine(clientY, isTouch = false) {
     const rect = chartEl.getBoundingClientRect();
     const y = clientY - rect.top;
     if (y < 0 || y > rect.height) return null;
@@ -1356,13 +1719,13 @@
       const tpY = p.tp ? series.priceToCoordinate(p.tp) : null;
       const dSl = slY != null ? Math.abs(y - slY) : Infinity;
       const dTp = tpY != null ? Math.abs(y - tpY) : Infinity;
-      const THRESH = 12;
+      const THRESH = isTouch ? 24 : 12;
       if (Math.min(dSl, dTp) <= THRESH) {
         return { kind: dSl <= dTp ? 'sl' : 'tp' };
       }
     }
 
-    const hIdx = hitTestHline(clientY, 10);
+    const hIdx = hitTestHline(clientY, isTouch ? 20 : 10);
     if (hIdx !== -1) return { kind: 'hline', idx: hIdx };
     return null;
   }
@@ -1435,32 +1798,67 @@
     renderHlines();
   });
 
+  let longPressTimer = null;
+  let lpStartX = 0, lpStartY = 0;
+
+  function cancelLongPress() {
+    if (longPressTimer) { clearTimeout(longPressTimer); longPressTimer = null; }
+  }
+
   chartEl.addEventListener('pointerdown', e => {
     if (e.button !== 0 || pickMode) return;
-    const hit = hitTestLine(e.clientY);
-    if (!hit) return;
-    draggingLine = hit;
-    dragPointerId = e.pointerId;
-    e.stopPropagation();
-    e.preventDefault();
-    chart.applyOptions({ handleScroll: false, handleScale: false });
-    chartEl.style.cursor = 'ns-resize';
-    try { chartEl.setPointerCapture(e.pointerId); } catch (_) {}
+    const isTouch = e.pointerType === 'touch';
+    const hit = hitTestLine(e.clientY, isTouch);
+    if (hit) {
+      cancelLongPress();
+      draggingLine = hit;
+      dragPointerId = e.pointerId;
+      e.stopPropagation();
+      e.preventDefault();
+      chart.applyOptions({ handleScroll: false, handleScale: false });
+      chartEl.style.cursor = 'ns-resize';
+      try { chartEl.setPointerCapture(e.pointerId); } catch (_) {}
+      return;
+    }
+    // Mobile touch long-press (450ms) places a horizontal line at finger
+    if (isTouch) {
+      cancelLongPress();
+      lpStartX = e.clientX;
+      lpStartY = e.clientY;
+      longPressTimer = setTimeout(() => {
+        longPressTimer = null;
+        const rect = chartEl.getBoundingClientRect();
+        const y = lpStartY - rect.top;
+        if (y < 0 || y > rect.height) return;
+        const price = series.coordinateToPrice(y);
+        if (price == null || !isFinite(price)) return;
+        const ds = datasets[state.sym];
+        const list = state.hlines[state.sym] || (state.hlines[state.sym] = []);
+        list.push(Number(price.toFixed(ds.decimals)));
+        if (navigator.vibrate) try { navigator.vibrate(12); } catch (_) {}
+        saveState();
+        renderHlines();
+      }, 450);
+    }
   }, true);
 
   chartEl.addEventListener('pointermove', e => {
+    if (longPressTimer) {
+      if (Math.hypot(e.clientX - lpStartX, e.clientY - lpStartY) > 8) cancelLongPress();
+    }
     if (draggingLine) {
       e.stopPropagation();
       e.preventDefault();
       applyDraggedPrice(draggingLine, e.clientY);
       return;
     }
-    if (!pickMode) {
-      chartEl.style.cursor = hitTestLine(e.clientY) ? 'ns-resize' : '';
+    if (!pickMode && e.pointerType !== 'touch') {
+      chartEl.style.cursor = hitTestLine(e.clientY, false) ? 'ns-resize' : '';
     }
   }, true);
 
   function endLineDrag() {
+    cancelLongPress();
     if (!draggingLine) return;
     draggingLine = null;
     if (dragPointerId != null) {
@@ -1982,9 +2380,99 @@
     }
   });
 
-  window.addEventListener('resize', () => {
-    chart.applyOptions({ width: chartEl.clientWidth, height: chartEl.clientHeight });
+  // Mobile Exness Dock Event Wiring
+  const stepLotBy = (delta) => {
+    if (state.position) return;
+    const ds = datasets[state.sym];
+    const curLot = state.customLot != null ? state.customLot : computeDynamicSizing().lot;
+    const next = Math.max(ds.minLot, Number((curLot + delta).toFixed(2)));
+    state.customLot = next;
+    state.customLot = computeDynamicSizing().lot;
+    saveState();
+    renderHUD();
+  };
+  document.getElementById('m-lot-dec').addEventListener('click', () => stepLotBy(-0.01));
+  document.getElementById('m-lot-inc').addEventListener('click', () => stepLotBy(0.01));
+  const mLotEl = document.getElementById('m-in-lot');
+  mLotEl.addEventListener('input', () => {
+    const raw = mLotEl.value.trim();
+    if (!raw) { state.customLot = null; saveState(); return; }
+    const v = parseFloat(raw);
+    if (isFinite(v) && v > 0) { state.customLot = v; saveState(); }
   });
+  mLotEl.addEventListener('change', () => {
+    const v = parseFloat(mLotEl.value);
+    state.customLot = (!isFinite(v) || v <= 0) ? null : computeDynamicSizing().lot;
+    saveState();
+    renderHUD();
+  });
+  mLotEl.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === 'Escape') mLotEl.blur(); });
+
+  document.getElementById('m-btn-buy').addEventListener('click', () => { clearKbMode(); openTrade('BUY'); });
+  document.getElementById('m-btn-sell').addEventListener('click', () => { clearKbMode(); openTrade('SELL'); });
+  document.getElementById('m-btn-close').addEventListener('click', () => {
+    if (!state.position) return;
+    clearKbMode();
+    const q = currentQuotes(state.position.sym);
+    closeTrade(state.position.side === 'BUY' ? q.bid : q.ask, q.ts, 'MAN');
+    renderAll();
+  });
+  document.getElementById('m-btn-sl').addEventListener('click', () => setPick('SL'));
+  document.getElementById('m-btn-tp').addEventListener('click', () => setPick('TP'));
+
+  document.getElementById('m-btn-prev').addEventListener('click', () => {
+    const now = performance.now();
+    if (now - lastStepClick < 70) return;
+    lastStepClick = now;
+    stopPlay(); stepBackOne();
+  });
+  document.getElementById('m-btn-play').addEventListener('click', togglePlay);
+  document.getElementById('m-btn-next').addEventListener('click', () => {
+    const now = performance.now();
+    if (now - lastStepClick < 70) return;
+    lastStepClick = now;
+    stopPlay(); stepForwardBars(1);
+  });
+  document.getElementById('m-btn-skip').addEventListener('click', () => { stopPlay(); stepForwardBars(10); });
+  document.getElementById('m-btn-jump').addEventListener('click', jumpRandomDate);
+
+  document.getElementById('m-btn-risk').addEventListener('click', () => {
+    state.riskIdx = (state.riskIdx + 1) % RISK_STEPS.length;
+    state.customLot = null;
+    saveState(); renderHUD();
+  });
+  document.getElementById('m-btn-rr').addEventListener('click', () => {
+    state.rrIdx = (state.rrIdx + 1) % RR_STEPS.length;
+    saveState(); renderHUD();
+  });
+  document.getElementById('m-btn-line').addEventListener('click', () => {
+    const ds = datasets[state.sym];
+    const q = currentQuotes(state.sym);
+    const list = state.hlines[state.sym] || (state.hlines[state.sym] = []);
+    list.push(Number(q.bid.toFixed(ds.decimals)));
+    saveState(); renderHlines();
+  });
+  document.getElementById('m-btn-clear').addEventListener('click', () => {
+    state.hlines[state.sym] = [];
+    saveState(); renderHlines();
+  });
+
+  // Smooth ResizeObserver for mobile orientation / Safari toolbar / keyboard changes
+  const chartWrapEl = document.getElementById('chart-wrap');
+  let resizeRaf = null;
+  function syncChartSize() {
+    if (resizeRaf) return;
+    resizeRaf = requestAnimationFrame(() => {
+      resizeRaf = null;
+      const w = chartWrapEl.clientWidth;
+      const h = chartWrapEl.clientHeight;
+      if (w > 0 && h > 0) chart.applyOptions({ width: w, height: h });
+    });
+  }
+  if (typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(syncChartSize).observe(chartWrapEl);
+  }
+  window.addEventListener('resize', syncChartSize);
 
   renderAll(true);
   pullCloudState(true);
