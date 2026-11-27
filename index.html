@@ -433,7 +433,13 @@
     if (window.EXNESS_DATA.ETHUSD) datasets.ETHUSD = decodeDataset(window.EXNESS_DATA.ETHUSD);
   }
 
-  // 2. Persistent State
+  // 2. Persistent State (Local Cache + Cross-Device Cloud Sync)
+  const CLOUD_PROJECT = 'exness-replay-17703';
+  const urlKey = new URLSearchParams(window.location.search).get('s');
+  const CLOUD_KEY = (urlKey && /^[a-zA-Z0-9_-]{16,64}$/.test(urlKey)) ? urlKey : 'exn_7b4c9e2a1f8d5306k9m4';
+  const CLOUD_URL = `https://firestore.googleapis.com/v1/projects/${CLOUD_PROJECT}/databases/(default)/documents/sessions/${encodeURIComponent(CLOUD_KEY)}`;
+  const LOCAL_KEY = `${STORAGE_KEY}_${CLOUD_KEY}`;
+
   let state = {
     sym: 'BTCUSD',
     tf: 900,
@@ -444,18 +450,15 @@
     customLot: null,
     hlines: { BTCUSD: [], ETHUSD: [] },
     position: null, // { sym, side:'BUY'|'SELL', lot, entry, sl, tp, openTs, openIdx }
-    history: []     // [{ id, sym, side, lot, entry, exit, pnlINR, pnlUSD, openTs, closeTs, reason }]
+    history: [],    // [{ id, sym, side, lot, entry, exit, pnlINR, pnlUSD, openTs, closeTs, reason }]
+    updatedAt: 0
   };
 
-  function loadState() {
-    try {
-      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
-      if (saved && typeof saved.balanceINR === 'number') {
-        state = Object.assign(state, saved);
-        if (!datasets[state.sym]) state.sym = 'BTCUSD';
-      }
-    } catch (_) {}
+  function normalizeState() {
+    if (!datasets[state.sym]) state.sym = 'BTCUSD';
     if (!state.hlines || typeof state.hlines !== 'object') state.hlines = { BTCUSD: [], ETHUSD: [] };
+    if (!state.cursors || typeof state.cursors !== 'object') state.cursors = { BTCUSD: 0, ETHUSD: 0 };
+    if (!Array.isArray(state.history)) state.history = [];
     for (const s of ['BTCUSD', 'ETHUSD']) {
       if (!Array.isArray(state.hlines[s])) state.hlines[s] = [];
       const ds = datasets[s];
@@ -466,10 +469,93 @@
     }
   }
 
-  function saveState() {
+  function loadState() {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      const raw = localStorage.getItem(LOCAL_KEY) || localStorage.getItem(STORAGE_KEY);
+      const saved = JSON.parse(raw || 'null');
+      if (saved && typeof saved.balanceINR === 'number') {
+        state = Object.assign(state, saved);
+      }
     } catch (_) {}
+    normalizeState();
+  }
+
+  let syncTimer = null;
+  let pendingPush = false;
+  let isSyncing = false;
+
+  async function pushCloudState(useKeepalive = false) {
+    if (syncTimer) { clearTimeout(syncTimer); syncTimer = null; }
+    pendingPush = false;
+    const ts = Math.floor(state.updatedAt || Date.now());
+    const body = JSON.stringify({
+      fields: {
+        json: { stringValue: JSON.stringify(state) },
+        updatedAt: { integerValue: String(ts) }
+      }
+    });
+    try {
+      await fetch(CLOUD_URL, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+        keepalive: useKeepalive,
+      });
+    } catch (_) {}
+  }
+
+  function flushCloud() {
+    if (pendingPush || syncTimer) pushCloudState(true);
+  }
+
+  async function pullCloudState(isInit = false) {
+    if (isSyncing || pendingPush || syncTimer) return;
+    if (typeof draggingLine !== 'undefined' && draggingLine) return;
+    isSyncing = true;
+    try {
+      const res = await fetch(CLOUD_URL, { cache: 'no-store' });
+      if (res.status === 404) {
+        if (isInit) {
+          if (!state.updatedAt) state.updatedAt = Date.now();
+          await pushCloudState(false);
+        }
+        return;
+      }
+      if (!res.ok) return;
+      const doc = await res.json();
+      const jsonStr = doc && doc.fields && doc.fields.json && doc.fields.json.stringValue;
+      const cloudTs = Number(doc && doc.fields && doc.fields.updatedAt && doc.fields.updatedAt.integerValue || 0);
+      if (!jsonStr) return;
+
+      if (cloudTs > (state.updatedAt || 0)) {
+        const remote = JSON.parse(jsonStr);
+        if (remote && typeof remote.balanceINR === 'number') {
+          const symChanged = remote.sym !== state.sym || remote.tf !== state.tf;
+          state = Object.assign(state, remote);
+          state.updatedAt = cloudTs;
+          normalizeState();
+          saveState(true);
+          if (typeof renderAll === 'function') renderAll(isInit || symChanged);
+        }
+      } else if (isInit && (state.updatedAt || 0) > cloudTs) {
+        await pushCloudState(false);
+      }
+    } catch (_) {
+    } finally {
+      isSyncing = false;
+    }
+  }
+
+  function saveState(skipCloud = false) {
+    if (!skipCloud) state.updatedAt = Date.now();
+    try {
+      localStorage.setItem(LOCAL_KEY, JSON.stringify(state));
+    } catch (_) {}
+    if (!skipCloud) {
+      pendingPush = true;
+      if (syncTimer) clearTimeout(syncTimer);
+      syncTimer = setTimeout(() => pushCloudState(false), 300);
+    }
   }
 
   function randomCursor(ds) {
@@ -1537,6 +1623,19 @@
   });
 
   renderAll(true);
+  pullCloudState(true);
+
+  window.addEventListener('focus', () => pullCloudState(false));
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushCloud();
+    else pullCloudState(false);
+  });
+  window.addEventListener('pagehide', flushCloud);
+  setInterval(() => {
+    if (document.visibilityState === 'visible' && !playTimer && !draggingLine) {
+      pullCloudState(false);
+    }
+  }, 10000);
 })();
 </script>
 </body>
