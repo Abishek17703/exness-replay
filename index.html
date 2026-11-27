@@ -8,8 +8,7 @@
 <meta name="theme-color" content="#000000">
 <title>EXNESS REPLAY</title>
 <script src="./vendor/lightweight-charts.js"></script>
-<script src="./data/btcusd.js"></script>
-<script src="./data/ethusd.js"></script>
+<script src="./data/manifest.js"></script>
 <style>
   * {
     box-sizing: border-box;
@@ -278,39 +277,64 @@
     white-space: nowrap;
   }
 
+  /* Pure Price-Action Teach Strip (hidden in TRADE mode — frameless pure black) */
+  #teach-bar {
+    flex: 0 0 auto;
+    width: 100%;
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 4px 18px 6px;
+    background: #000000;
+    color: #787878;
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.01em;
+    overflow-x: auto;
+    scrollbar-width: none;
+    white-space: nowrap;
+  }
+  #teach-bar::-webkit-scrollbar { display: none; }
+  #teach-bar.open { display: flex; }
+  .t-setup-buy { color: #42c27a; font-weight: 600; }
+  .t-setup-sell { color: #e05a5a; font-weight: 600; }
+  .t-bright { color: #d4d4d4; }
+  .t-warn { color: #c95353; }
+  .t-dim { color: #525252; }
+  .mode-btn { font-size: 11px; letter-spacing: 0.06em; padding: 4px 6px; }
+
   /* Exness-style Mobile Bottom Dock (hidden on desktop) */
   #mob-dock { display: none; }
 
   @media (max-width: 768px) {
     .edge { width: 100%; }
+    #sym-group { grid-column: 1; grid-row: 1; gap: 2px; }
+    #mode-group { display: inline-flex; grid-column: 1; grid-row: 1; }
     .edge-top {
+      display: flex;
       flex-direction: column;
       align-items: stretch;
       gap: 4px;
       padding: max(8px, env(safe-area-inset-top)) 12px 4px;
     }
     .edge-top > .row:first-child {
-      display: contents;
-    }
-    .edge-top {
-      display: grid;
-      grid-template-columns: auto 1fr;
-      grid-template-rows: auto auto;
+      display: flex;
+      flex-wrap: wrap;
       align-items: center;
-      row-gap: 4px;
-      column-gap: 8px;
+      justify-content: space-between;
+      gap: 6px;
     }
-    #sym-group { grid-column: 1; grid-row: 1; gap: 4px; }
     .edge-top > .row:last-child {
-      grid-column: 2;
-      grid-row: 1;
-      justify-content: flex-end;
-      gap: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
     }
     #m-wr { display: none; }
     #tf-group {
-      grid-column: 1 / -1;
-      grid-row: 2;
+      width: 100%;
+      order: 3;
       display: flex;
       overflow-x: auto;
       scrollbar-width: none;
@@ -341,6 +365,9 @@
     .edge-bottom { display: none; }
 
     #pick-hint { top: 82px; font-size: 10px; }
+    #teach-bar { padding: 3px 12px 5px; font-size: 10px; gap: 10px; }
+    #mode-group { gap: 0; }
+    .mode-btn { font-size: 10px; padding: 4px 4px; }
 
     .hline-del {
       font-size: 16px;
@@ -546,12 +573,16 @@
 
 <div id="pick-hint"></div>
 
-<!-- TOP EDGE: Symbols + Timeframes | Equity + Win Stats + History + Reset -->
+<!-- TOP EDGE: Symbols + Mode + Timeframes | Equity + Win Stats + History + Reset -->
 <div class="edge edge-top">
   <div class="row gap-lg">
     <div class="group" id="sym-group">
       <button class="sym-btn active" data-sym="BTCUSD">BTC</button>
       <button class="sym-btn" data-sym="ETHUSD">ETH</button>
+    </div>
+    <div class="group" id="mode-group">
+      <button class="mode-btn active" data-mode="trade" title="Blind practice (T)">TRADE</button>
+      <button class="mode-btn" data-mode="teach" title="Pure Price-Action Coach (T)">TEACH</button>
     </div>
     <div class="group" id="tf-group">
       <button class="tf-btn" data-tf="60">1m</button>
@@ -576,6 +607,8 @@
     </div>
   </div>
 </div>
+
+<div id="teach-bar"></div>
 
 <div id="chart-wrap">
   <div id="chart"></div>
@@ -637,7 +670,7 @@
   <div class="mob-meta">
     <span id="mob-time">-- · --</span>
     <div class="mob-meta-right">
-      <button id="m-btn-line" title="Add horizontal line">—</button>
+      <button id="m-btn-line" title="Tap chart & drag to place line" aria-label="Place horizontal line"><svg width="16" height="12" viewBox="0 0 16 12" fill="none" stroke="currentColor" stroke-width="1.4" style="vertical-align:middle;"><line x1="1" y1="6" x2="11" y2="6"/><line x1="13" y1="3" x2="13" y2="9"/><line x1="10" y1="6" x2="16" y2="6"/></svg></button>
       <button id="m-btn-clear" title="Clear lines" disabled>clr</button>
       <button id="m-btn-risk">1%</button>
       <button id="m-btn-rr">1:2</button>
@@ -703,17 +736,46 @@
   const RR_STEPS = [1.5, 2, 3, 4];
   const TF_LIST = [60, 300, 600, 900, 1800, 3600, 14400, 43200, 86400];
   const VISIBLE_BARS_MAX = 1500;
+  const IST_OFFSET = 19800; // UTC+05:30
+  const ACTIVE_IST_START = 13 * 3600;       // 13:00 IST (1:00 PM)
+  const ACTIVE_IST_END = 23 * 3600 + 1800;  // 23:30 IST (11:30 PM)
 
-  // 1. Decode Exness binary 1m tick-aggregated datasets
+  function trueRandInt(max) {
+    if (max <= 1) return 0;
+    if (window.crypto && window.crypto.getRandomValues) {
+      const limit = Math.floor(0x100000000 / max) * max;
+      const arr = new Uint32Array(1);
+      let v;
+      do {
+        window.crypto.getRandomValues(arr);
+        v = arr[0];
+      } while (v >= limit);
+      return v % max;
+    }
+    return Math.floor(Math.random() * max);
+  }
+
+  function isActiveHourIST(ts) {
+    const sec = ((ts + IST_OFFSET) % 86400 + 86400) % 86400;
+    return sec >= ACTIVE_IST_START && sec <= ACTIVE_IST_END;
+  }
+
+  // 1. Chunked 24-Month Exness Loader (Instant on-demand monthly binary JS chunks)
+  const manifest = window.EXNESS_MANIFEST || { usdinr: 92.52, symbols: {} };
   const datasets = {};
-  function decodeDataset(raw) {
-    if (!raw || !raw.barsB64) return null;
-    const bin = atob(raw.barsB64);
+  const chunkCache = { BTCUSD: {}, ETHUSD: {} };
+  const chunkPromises = { BTCUSD: {}, ETHUSD: {} };
+  const chunkResolvers = {};
+  const lastPickedMonth = { BTCUSD: -1, ETHUSD: -1 };
+
+  window.__EX_CHUNK = function(sym, ymKey, raw) {
+    const bin = atob(raw.b64);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
     const i32 = new Int32Array(bytes.buffer);
     const n = raw.count;
-    const scale = raw.scale || 100;
+    const cfg = manifest.symbols[sym];
+    const scale = (cfg && cfg.scale) || 100;
     const t0 = raw.t0;
 
     const ts = new Float64Array(n);
@@ -733,14 +795,72 @@
       spr[i] = i32[k + 5] / scale;
     }
 
-    // Pre-aggregate timeframe buckets for instant zero-lookahead slicing
+    const decoded = { ymKey, t0, tEnd: raw.tEnd, n, ts, o, h, l, c, spr };
+    chunkCache[sym][ymKey] = decoded;
+    const rKey = `${sym}_${ymKey}`;
+    if (chunkResolvers[rKey]) {
+      chunkResolvers[rKey](decoded);
+      delete chunkResolvers[rKey];
+    }
+  };
+
+  function loadChunk(sym, ymKey) {
+    if (chunkCache[sym][ymKey]) return Promise.resolve(chunkCache[sym][ymKey]);
+    if (chunkPromises[sym][ymKey]) return chunkPromises[sym][ymKey];
+
+    const p = new Promise((resolve, reject) => {
+      const rKey = `${sym}_${ymKey}`;
+      chunkResolvers[rKey] = resolve;
+      const s = document.createElement('script');
+      s.src = `./data/chunks/${sym.toLowerCase()}_${ymKey}.js`;
+      s.async = true;
+      s.onerror = () => {
+        delete chunkResolvers[rKey];
+        delete chunkPromises[sym][ymKey];
+        reject(new Error(`Failed chunk ${sym} ${ymKey}`));
+      };
+      document.head.appendChild(s);
+    });
+    chunkPromises[sym][ymKey] = p;
+    return p;
+  }
+
+  function stitchWindow(sym, chunks, targetYm) {
+    const cfg = manifest.symbols[sym];
+    let total = 0;
+    for (const ch of chunks) total += ch.n;
+
+    const ts = new Float64Array(total);
+    const o = new Float64Array(total);
+    const h = new Float64Array(total);
+    const l = new Float64Array(total);
+    const c = new Float64Array(total);
+    const spr = new Float64Array(total);
+
+    let off = 0;
+    let targetStartIdx = 0;
+    let targetEndIdx = total - 1;
+    for (const ch of chunks) {
+      if (ch.ymKey === targetYm) {
+        targetStartIdx = off;
+        targetEndIdx = off + ch.n - 1;
+      }
+      ts.set(ch.ts, off);
+      o.set(ch.o, off);
+      h.set(ch.h, off);
+      l.set(ch.l, off);
+      c.set(ch.c, off);
+      spr.set(ch.spr, off);
+      off += ch.n;
+    }
+
     const tfCache = {};
     for (const tf of TF_LIST) {
       if (tf === 60) continue;
       const buckets = [];
       let bTime = -1;
       let bo = 0, bh = -Infinity, bl = Infinity, bc = 0, bStart = 0;
-      for (let i = 0; i < n; i++) {
+      for (let i = 0; i < total; i++) {
         const bt = Math.floor(ts[i] / tf) * tf;
         if (bt !== bTime) {
           if (bTime !== -1) {
@@ -756,27 +876,97 @@
         }
       }
       if (bTime !== -1) {
-        buckets.push({ time: bTime, open: bo, high: bh, low: bl, close: bc, startIdx: bStart, endIdx: n - 1 });
+        buckets.push({ time: bTime, open: bo, high: bh, low: bl, close: bc, startIdx: bStart, endIdx: total - 1 });
       }
       tfCache[tf] = buckets;
     }
 
     return {
-      symbol: raw.symbol,
-      usdinr: raw.usdinr || 92.5,
-      decimals: raw.decimals || 2,
-      contractSize: raw.contractSize || 1,
-      minLot: raw.minLot || 0.01,
-      maxLot: raw.maxLot || 200,
-      lotStep: raw.lotStep || 0.01,
-      leverage: raw.leverage || 400,
-      n, ts, o, h, l, c, spr, tfCache
+      symbol: sym,
+      usdinr: manifest.usdinr || 92.52,
+      decimals: cfg.decimals || 2,
+      contractSize: cfg.contractSize || 1,
+      minLot: cfg.minLot || 0.01,
+      maxLot: cfg.maxLot || 200,
+      lotStep: cfg.lotStep || 0.01,
+      leverage: cfg.leverage || 400,
+      n: total,
+      ts, o, h, l, c, spr, tfCache,
+      targetStartIdx, targetEndIdx,
+      windowKey: chunks.map(x => x.ymKey).join(','),
     };
   }
 
-  if (window.EXNESS_DATA) {
-    if (window.EXNESS_DATA.BTCUSD) datasets.BTCUSD = decodeDataset(window.EXNESS_DATA.BTCUSD);
-    if (window.EXNESS_DATA.ETHUSD) datasets.ETHUSD = decodeDataset(window.EXNESS_DATA.ETHUSD);
+  async function loadWindowForMonth(sym, targetMIdx) {
+    const months = manifest.symbols[sym].months;
+    const clampedIdx = Math.max(Math.min(2, months.length - 1), Math.min(months.length - 1, targetMIdx));
+    const startM = Math.max(0, clampedIdx - 2);
+    const endM = Math.min(months.length - 1, clampedIdx + 1);
+    const needed = months.slice(startM, endM + 1);
+    const key = needed.join(',');
+    const targetYm = months[clampedIdx];
+    if (datasets[sym] && datasets[sym].windowKey === key) {
+      return datasets[sym];
+    }
+    const chunks = await Promise.all(needed.map(ym => loadChunk(sym, ym)));
+    datasets[sym] = stitchWindow(sym, chunks, targetYm);
+    return datasets[sym];
+  }
+
+  function findIdxByTs(ds, targetTs) {
+    let lo = 0, hi = ds.n - 1, best = 0;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (ds.ts[mid] <= targetTs) { best = mid; lo = mid + 1; }
+      else hi = mid - 1;
+    }
+    return best;
+  }
+
+  async function ensureDatasetForTs(sym, unixTs) {
+    const curDs = datasets[sym];
+    if (curDs && unixTs >= curDs.ts[Math.min(2000, curDs.n - 1)] && unixTs <= curDs.ts[curDs.n - 180]) {
+      const idx = findIdxByTs(curDs, unixTs);
+      state.cursors[sym] = idx;
+      state.cursorTs[sym] = curDs.ts[idx];
+      return curDs;
+    }
+    const months = manifest.symbols[sym].months;
+    const d = new Date(unixTs * 1000);
+    const ym = `${d.getUTCFullYear()}_${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+    let mIdx = months.indexOf(ym);
+    if (mIdx < 2) mIdx = Math.min(2, months.length - 1);
+    const ds = await loadWindowForMonth(sym, mIdx);
+    const idx = Math.max(100, Math.min(ds.n - 20, findIdxByTs(ds, unixTs)));
+    state.cursors[sym] = idx;
+    state.cursorTs[sym] = ds.ts[idx];
+    return ds;
+  }
+
+  async function pickTrueRandomActiveSpot(sym) {
+    const months = manifest.symbols[sym].months;
+    const minM = Math.min(2, months.length - 1);
+    const poolLen = months.length - minM;
+    let mIdx = minM + trueRandInt(poolLen);
+    if (poolLen > 1 && mIdx === lastPickedMonth[sym]) {
+      mIdx = minM + ((mIdx - minM + 1 + trueRandInt(poolLen - 1)) % poolLen);
+    }
+    lastPickedMonth[sym] = mIdx;
+
+    const ds = await loadWindowForMonth(sym, mIdx);
+    const start = Math.max(ds.targetStartIdx, 1000);
+    const end = Math.min(ds.targetEndIdx, ds.n - 240);
+    const candidates = [];
+    for (let i = start; i <= end; i++) {
+      if (isActiveHourIST(ds.ts[i])) candidates.push(i);
+    }
+    const idx = candidates.length > 0
+      ? candidates[trueRandInt(candidates.length)]
+      : start + trueRandInt(Math.max(1, end - start));
+
+    state.cursors[sym] = idx;
+    state.cursorTs[sym] = ds.ts[idx];
+    return ds;
   }
 
   // 2. Persistent State (Local Cache + Cross-Device Cloud Sync)
@@ -789,7 +979,9 @@
   let state = {
     sym: 'BTCUSD',
     tf: 900,
+    mode: 'trade', // 'trade' | 'teach'
     cursors: { BTCUSD: 0, ETHUSD: 0 },
+    cursorTs: { BTCUSD: 0, ETHUSD: 0 },
     balanceINR: INITIAL_INR,
     riskIdx: 1, // 1%
     rrIdx: 1,   // 1:2
@@ -801,17 +993,13 @@
   };
 
   function normalizeState() {
-    if (!datasets[state.sym]) state.sym = 'BTCUSD';
+    if (!manifest.symbols[state.sym]) state.sym = 'BTCUSD';
     if (!state.hlines || typeof state.hlines !== 'object') state.hlines = { BTCUSD: [], ETHUSD: [] };
     if (!state.cursors || typeof state.cursors !== 'object') state.cursors = { BTCUSD: 0, ETHUSD: 0 };
+    if (!state.cursorTs || typeof state.cursorTs !== 'object') state.cursorTs = { BTCUSD: 0, ETHUSD: 0 };
     if (!Array.isArray(state.history)) state.history = [];
     for (const s of ['BTCUSD', 'ETHUSD']) {
       if (!Array.isArray(state.hlines[s])) state.hlines[s] = [];
-      const ds = datasets[s];
-      if (!ds) continue;
-      if (!state.cursors[s] || state.cursors[s] < 15000 || state.cursors[s] >= ds.n - 200) {
-        state.cursors[s] = randomCursor(ds);
-      }
     }
   }
 
@@ -884,6 +1072,12 @@
           state = Object.assign(state, remote);
           state.updatedAt = cloudTs;
           normalizeState();
+          const targetTs = state.cursorTs[state.sym];
+          if (targetTs && targetTs > 1700000000) {
+            await ensureDatasetForTs(state.sym, targetTs);
+          } else if (!datasets[state.sym]) {
+            await pickTrueRandomActiveSpot(state.sym);
+          }
           saveState(true);
           if (typeof renderAll === 'function') renderAll(isInit || symChanged);
         }
@@ -911,20 +1105,26 @@
     }
   }
 
-  function randomCursor(ds) {
-    // At least 35 days in (so 1d has 35+ candles) and at least 5 days before end
-    const minIdx = Math.min(Math.floor(ds.n * 0.4), 50000);
-    const maxIdx = Math.max(minIdx + 100, ds.n - 7200);
-    return minIdx + Math.floor(Math.random() * (maxIdx - minIdx));
-  }
-
   loadState();
 
-  // 3. Lightweight Charts Setup (Hyper-Minimal Pure Black)
+  function fmtISTTimeAxis(ts, tickMarkType) {
+    const d = new Date((ts + IST_OFFSET) * 1000);
+    const mo = String(d.getUTCMonth() + 1).padStart(2, '0');
+    const da = String(d.getUTCDate()).padStart(2, '0');
+    const hh = String(d.getUTCHours()).padStart(2, '0');
+    const mm = String(d.getUTCMinutes()).padStart(2, '0');
+    if (tickMarkType <= 2) return `${da}/${mo}`;
+    return `${hh}:${mm}`;
+  }
+
+  // 3. Lightweight Charts Setup (Hyper-Minimal Pure Black, IST Clock)
   const chartEl = document.getElementById('chart');
   const chart = LightweightCharts.createChart(chartEl, {
     width: chartEl.clientWidth,
     height: chartEl.clientHeight,
+    localization: {
+      timeFormatter: ts => fmtTs(ts),
+    },
     layout: {
       background: { type: 'solid', color: '#000000' },
       textColor: '#525252',
@@ -962,6 +1162,7 @@
       rightOffset: 10,
       barSpacing: 9,
       minBarSpacing: 2,
+      tickMarkFormatter: fmtISTTimeAxis,
     },
     handleScroll: true,
     handleScale: true,
@@ -1111,30 +1312,292 @@
     return { lot, autoLot, maxMarginLot, slDist, tpDist, riskPct, rr };
   }
 
-  // 6. Realistic Exness Trade Execution & 1-Minute Intrabar SL/TP Engine
+  // 6. Realistic Exness Trade Execution & Pure Price-Action Teach Engine
+  let teachLines = [];
+  let lastAnalysis = null;
+
+  function clearTeachLines() {
+    for (const ln of teachLines) {
+      try { series.removePriceLine(ln); } catch (_) {}
+    }
+    teachLines = [];
+  }
+
+  function computePrevDayHL(ds, cursorIdx) {
+    if (!ds || cursorIdx < 0) return null;
+    const curDay = Math.floor(ds.ts[cursorIdx] / 86400);
+    const prevDay = curDay - 1;
+    let pdh = -Infinity, pdl = Infinity, found = false;
+    // Scan backwards from cursorIdx through current day + previous day (max ~2900 1m bars, <0.05ms)
+    const minI = Math.max(0, cursorIdx - 3200);
+    for (let i = cursorIdx; i >= minI; i--) {
+      const d = Math.floor(ds.ts[i] / 86400);
+      if (d === prevDay) {
+        if (ds.h[i] > pdh) pdh = ds.h[i];
+        if (ds.l[i] < pdl) pdl = ds.l[i];
+        found = true;
+      } else if (d < prevDay) {
+        break;
+      }
+    }
+    if (!found) return null;
+    // Also check if today already closed outside PDH/PDL prior to current bar
+    return { pdh, pdl, curDay };
+  }
+
+  function analyzePriceAction() {
+    const ds = datasets[state.sym];
+    if (!ds || !currentBars || currentBars.length < 20) return null;
+    const bars = currentBars;
+    const n = bars.length;
+    const cur = bars[n - 1];
+    const prev = bars[n - 2];
+    const q = currentQuotes(state.sym);
+    const atr = Math.max(computeATR(bars, 14), q.spr * 3, cur.close * 0.0008);
+    const pd = computePrevDayHL(ds, state.cursors[state.sym]);
+
+    // Pure price-action swing trend (3-bar confirmed pivots, zero lookahead)
+    const look = Math.min(n, 80);
+    const start = n - look;
+    const swingH = [], swingL = [];
+    for (let i = start + 3; i <= n - 4; i++) {
+      let isH = true, isL = true;
+      for (let k = 1; k <= 3; k++) {
+        if (bars[i].high <= bars[i - k].high || bars[i].high < bars[i + k].high) isH = false;
+        if (bars[i].low >= bars[i - k].low || bars[i].low > bars[i + k].low) isL = false;
+      }
+      if (isH) swingH.push(bars[i].high);
+      if (isL) swingL.push(bars[i].low);
+    }
+    let trend = 'RANGE';
+    if (swingH.length >= 2 && swingL.length >= 2) {
+      if (swingH[swingH.length - 1] > swingH[swingH.length - 2] && swingL[swingL.length - 1] > swingL[swingL.length - 2]) trend = 'UP';
+      else if (swingH[swingH.length - 1] < swingH[swingH.length - 2] && swingL[swingL.length - 1] < swingL[swingL.length - 2]) trend = 'DOWN';
+    }
+
+    const res = pd ? pd.pdh : (swingH.length ? swingH[swingH.length - 1] : null);
+    const sup = pd ? pd.pdl : (swingL.length ? swingL[swingL.length - 1] : null);
+
+    const riskPct = RISK_STEPS[state.riskIdx];
+    const eqINR = Math.max(0, getEquityINR());
+    const riskINR = eqINR * (riskPct / 100);
+    const riskUSD = riskINR / ds.usdinr;
+    const eqUSD = eqINR / ds.usdinr;
+    const maxMarginLot = q.ask > 0 ? (eqUSD * ds.leverage * 0.95) / (q.ask * ds.contractSize) : 0;
+
+    const calcLotForSl = (slDist) => {
+      let l = Math.min(riskUSD / (Math.max(slDist, q.spr * 2) * ds.contractSize), maxMarginLot, ds.maxLot);
+      l = Math.floor(l / ds.lotStep + 1e-9) * ds.lotStep;
+      if (l < ds.minLot && maxMarginLot >= ds.minLot) l = ds.minLot;
+      return Math.max(0, Number(l.toFixed(2)));
+    };
+
+    // Blind-proven 2-year Exness strategy: Clean body Breakout above PDH / Breakdown below PDL (1.5x ATR SL, 1:1.5 TP)
+    const rng = Math.max(1e-6, cur.high - cur.low);
+    const bodyRatio = Math.abs(cur.close - cur.open) / rng;
+    const strongBody = bodyRatio >= 0.38;
+    let setup = null;
+    let cue = '';
+
+    if (pd && cur.close > pd.pdh && prev.close <= pd.pdh && strongBody) {
+      const entry = q.ask;
+      const slDist = Math.max(atr * 1.5, q.spr * 5);
+      const sl = Number((entry - slDist).toFixed(ds.decimals));
+      const tp = Number((entry + slDist * 1.5).toFixed(ds.decimals));
+      const lot = calcLotForSl(slDist);
+      setup = {
+        side: 'BUY',
+        kind: 'PDH BREAKOUT',
+        level: pd.pdh,
+        sl, tp, slDist, tpDist: slDist * 1.5,
+        lot,
+        riskINR: Math.round(slDist * lot * ds.contractSize * ds.usdinr),
+        rr: 1.5,
+      };
+    } else if (pd && cur.close < pd.pdl && prev.close >= pd.pdl && strongBody) {
+      const entry = q.bid;
+      const slDist = Math.max(atr * 1.5, q.spr * 5);
+      const sl = Number((entry + slDist).toFixed(ds.decimals));
+      const tp = Number((entry - slDist * 1.5).toFixed(ds.decimals));
+      const lot = calcLotForSl(slDist);
+      setup = {
+        side: 'SELL',
+        kind: 'PDL BREAKDOWN',
+        level: pd.pdl,
+        sl, tp, slDist, tpDist: slDist * 1.5,
+        lot,
+        riskINR: Math.round(slDist * lot * ds.contractSize * ds.usdinr),
+        rr: 1.5,
+      };
+    } else if (pd) {
+      const dH = pd.pdh - cur.close;
+      const dL = cur.close - pd.pdl;
+      if (cur.close > pd.pdh) {
+        cue = `ABOVE PDH ${pd.pdh.toFixed(ds.decimals)} · WAIT pullback or fresh day break`;
+      } else if (cur.close < pd.pdl) {
+        cue = `BELOW PDL ${pd.pdl.toFixed(ds.decimals)} · WAIT pullback or fresh day break`;
+      } else {
+        const closer = dH < dL
+          ? `near PDH ${pd.pdh.toFixed(ds.decimals)} (+${dH.toFixed(0)})`
+          : `near PDL ${pd.pdl.toFixed(ds.decimals)} (-${dL.toFixed(0)})`;
+        cue = `INSIDE PDH/PDL · ${closer} · wait 15m body close outside`;
+      }
+    } else {
+      cue = `WAIT clean PDH/PDL breakout`;
+    }
+
+    return { trend, res, sup, isPD: Boolean(pd), atr, setup, cue, riskINR: Math.round(riskINR), riskPct };
+  }
+
+  function renderTeachOverlay() {
+    clearTeachLines();
+    const bar = document.getElementById('teach-bar');
+    document.querySelectorAll('.mode-btn').forEach(b => {
+      b.classList.toggle('active', b.dataset.mode === state.mode);
+    });
+    if (state.mode !== 'teach') {
+      bar.classList.remove('open');
+      bar.innerHTML = '';
+      lastAnalysis = null;
+      return;
+    }
+
+    bar.classList.add('open');
+    const a = analyzePriceAction();
+    lastAnalysis = a;
+    if (!a) {
+      bar.innerHTML = `<span class="t-dim">loading structure…</span>`;
+      return;
+    }
+
+    const ds = datasets[state.sym];
+    const p = state.position;
+
+    // Draw clean PDH / PDL institutional S/R lines in Teach Mode
+    if (a.res != null) {
+      teachLines.push(series.createPriceLine({
+        price: a.res,
+        color: '#4a4a4a',
+        lineWidth: 1,
+        lineStyle: LightweightCharts.LineStyle.Dotted,
+        axisLabelVisible: true,
+        title: a.isPD ? 'PDH' : 'RES',
+      }));
+    }
+    if (a.sup != null) {
+      teachLines.push(series.createPriceLine({
+        price: a.sup,
+        color: '#4a4a4a',
+        lineWidth: 1,
+        lineStyle: LightweightCharts.LineStyle.Dotted,
+        axisLabelVisible: true,
+        title: a.isPD ? 'PDL' : 'SUP',
+      }));
+    }
+
+    // Active position live SL/TP/Lot coaching
+    if (p && p.sym === state.sym) {
+      const slDist = p.sl ? Math.abs(p.entry - p.sl) : 0;
+      const tpDist = p.tp ? Math.abs(p.tp - p.entry) : 0;
+      const riskVal = slDist * p.lot * ds.contractSize * ds.usdinr;
+      const eq = Math.max(1, getEquityINR());
+      const riskPctLive = (riskVal / eq) * 100;
+      const rrLive = slDist > 0 ? tpDist / slDist : 0;
+
+      const checks = [];
+      if (slDist < a.atr * 0.9) checks.push(`<span class="t-warn">⚠ SL tight (<1 ATR wick risk)</span>`);
+      else checks.push(`<span class="t-bright">✓ SL ${(slDist / a.atr).toFixed(1)}x ATR</span>`);
+      if (riskPctLive > 2.0) checks.push(`<span class="t-warn">⚠ Risk ${riskPctLive.toFixed(1)}% high</span>`);
+      else checks.push(`<span>Risk ₹${Math.round(riskVal)} (${riskPctLive.toFixed(1)}%)</span>`);
+      if (rrLive < 1.2) checks.push(`<span class="t-warn">⚠ R:R 1:${rrLive.toFixed(1)} low</span>`);
+      else checks.push(`<span class="t-bright">TP 1:${rrLive.toFixed(1)}</span>`);
+
+      bar.innerHTML = `<span><b>${p.side}</b> ${p.lot.toFixed(2)}</span><span>${checks.join(' · ')}</span>`;
+      return;
+    }
+
+    // No open trade: show PDH/PDL Breakout + Exact SL/TP/Lot Formula
+    const trendTag = a.trend === 'UP'
+      ? `<span class="t-bright">UP (HH/HL)</span>`
+      : a.trend === 'DOWN'
+        ? `<span class="t-bright">DOWN (LH/LL)</span>`
+        : `<span class="t-dim">RANGE</span>`;
+
+    if (a.setup) {
+      const s = a.setup;
+      teachLines.push(series.createPriceLine({
+        price: s.sl,
+        color: '#7a3333',
+        lineWidth: 1,
+        lineStyle: LightweightCharts.LineStyle.Dotted,
+        axisLabelVisible: true,
+        title: `IDEA SL`,
+      }));
+      teachLines.push(series.createPriceLine({
+        price: s.tp,
+        color: '#337a52',
+        lineWidth: 1,
+        lineStyle: LightweightCharts.LineStyle.Dotted,
+        axisLabelVisible: true,
+        title: `IDEA TP`,
+      }));
+      const cls = s.side === 'BUY' ? 't-setup-buy' : 't-setup-sell';
+      bar.innerHTML = `
+        <span class="${cls}">A+ ${s.side} ${s.kind}</span>
+        <span>LOT <b class="t-bright">${s.lot.toFixed(2)}</b> (₹${s.riskINR} / 1.5x ATR) · SL <b class="t-bright">${s.sl}</b> · TP <b class="t-bright">${s.tp}</b> (1:1.5)</span>
+      `;
+    } else {
+      bar.innerHTML = `${trendTag}<span>${a.cue} · ${a.riskPct}% risk = ₹${a.riskINR}</span>`;
+    }
+  }
+
   function openTrade(side) {
     if (state.position) return;
     const ds = datasets[state.sym];
     const q = currentQuotes(state.sym);
     const sz = computeDynamicSizing();
-    if (sz.lot < ds.minLot) return;
+    let lot = sz.lot;
+    if (lot < ds.minLot) return;
 
     const entry = side === 'BUY' ? q.ask : q.bid;
-    const sl = Number((side === 'BUY' ? entry - sz.slDist : entry + sz.slDist).toFixed(ds.decimals));
-    const tp = Number((side === 'BUY' ? entry + sz.tpDist : entry - sz.tpDist).toFixed(ds.decimals));
+    let sl = Number((side === 'BUY' ? entry - sz.slDist : entry + sz.slDist).toFixed(ds.decimals));
+    let tp = Number((side === 'BUY' ? entry + sz.tpDist : entry - sz.tpDist).toFixed(ds.decimals));
+
+    // In Teach Mode: snap initial structural SL/TP & lot if taking an A+ setup (still 100% draggable!)
+    let grade = null;
+    if (state.mode === 'teach' && lastAnalysis) {
+      const a = lastAnalysis;
+      const withTrend = (a.trend === 'UP' && side === 'BUY') || (a.trend === 'DOWN' && side === 'SELL');
+      const atSetup = Boolean(a.setup && a.setup.side === side);
+      if (atSetup) {
+        sl = a.setup.sl;
+        tp = a.setup.tp;
+        if (state.customLot == null && a.setup.lot >= ds.minLot) lot = a.setup.lot;
+      }
+      grade = { withTrend, atSetup, trend: a.trend };
+    }
 
     state.position = {
       sym: state.sym,
       side,
-      lot: sz.lot,
+      lot,
       entry: Number(entry.toFixed(ds.decimals)),
       sl,
       tp,
       openTs: q.ts,
       openIdx: q.idx,
+      grade,
     };
     saveState();
     renderAll();
+  }
+
+  let autoJumpTimer = null;
+  function cancelAutoJump() {
+    if (autoJumpTimer) {
+      clearTimeout(autoJumpTimer);
+      autoJumpTimer = null;
+    }
   }
 
   function closeTrade(exitPrice, closeTs, reason) {
@@ -1161,8 +1624,31 @@
     });
     state.position = null;
     pickMode = null;
-    document.getElementById('pick-hint').style.display = 'none';
+    state.hlines[p.sym] = [];
     saveState();
+
+    // Auto-jump to next true-random active-hour position after trade completes
+    if (reason !== 'JMP') {
+      stopPlay();
+      cancelAutoJump();
+      const hint = document.getElementById('pick-hint');
+      let note = '';
+      if (state.mode === 'teach' && p.grade) {
+        if (p.grade.atSetup) note = ' · ✓ A+ SETUP';
+        else if (!p.grade.withTrend && p.grade.trend !== 'RANGE') note = ' · ✗ COUNTER-TREND';
+        else note = ' · ✗ MID-RANGE ENTRY';
+      }
+      hint.textContent = `${reason} ${fmtSignedINR(pnlINR)}${note}`;
+      hint.style.color = pnlINR > 0 ? '#42c27a' : pnlINR < 0 ? '#e05a5a' : '#737373';
+      hint.style.display = 'block';
+      const delay = state.mode === 'teach' ? 1700 : 950;
+      autoJumpTimer = setTimeout(() => {
+        autoJumpTimer = null;
+        hint.style.color = '#737373';
+        hint.style.display = 'none';
+        jumpRandomDate(true);
+      }, delay);
+    }
   }
 
   function checkPositionOn1mBar(ds, i) {
@@ -1246,9 +1732,11 @@
     // Run 1-minute Exness intrabar simulation for every bar between cur+1 and targetIdx
     for (let i = cur + 1; i <= targetIdx; i++) {
       state.cursors[state.sym] = i;
+      state.cursorTs[state.sym] = ds.ts[i];
       if (state.position && state.position.sym === state.sym) {
         if (checkPositionOn1mBar(ds, i)) {
           if (playTimer) stopPlay();
+          break;
         }
       }
     }
@@ -1265,17 +1753,26 @@
     }
 
     saveState();
+    renderHlines();
     renderPositionLines();
+    renderTeachOverlay();
     renderMarkers();
     renderHUD();
     if (document.getElementById('history-layer').classList.contains('open')) {
       renderHistory();
+    }
+
+    // Seamless forward chunk roll if approaching end of current 4-month window
+    if (state.cursors[state.sym] >= ds.n - 300) {
+      const curTs = state.cursorTs[state.sym];
+      ensureDatasetForTs(state.sym, curTs).then(() => renderAll(false));
     }
   }
 
   function stepBackOne() {
     if (state.position) return; // Lock rewind while trade is open
     const ds = datasets[state.sym];
+    if (!ds) return;
     const tf = state.tf;
     const cur = state.cursors[state.sym];
     if (cur <= 100) return;
@@ -1293,21 +1790,30 @@
       const prevPos = Math.max(5, pos - 1);
       state.cursors[state.sym] = buckets[prevPos].endIdx;
     }
+    state.cursorTs[state.sym] = ds.ts[state.cursors[state.sym]];
     saveState();
     renderAll();
   }
 
-  function jumpRandomDate() {
+  let jumpingNow = false;
+  async function jumpRandomDate(fromAuto = false) {
+    if (jumpingNow) return;
+    jumpingNow = true;
+    cancelAutoJump();
     stopPlay();
     if (typeof clearKbMode === 'function') clearKbMode();
-    if (state.position && state.position.sym === state.sym) {
+    if (!fromAuto && state.position && state.position.sym === state.sym) {
       const q = currentQuotes(state.sym);
       closeTrade(state.position.side === 'BUY' ? q.bid : q.ask, q.ts, 'JMP');
     }
     state.hlines[state.sym] = [];
-    state.cursors[state.sym] = randomCursor(datasets[state.sym]);
-    saveState();
-    renderAll(true);
+    try {
+      await pickTrueRandomActiveSpot(state.sym);
+      saveState();
+      renderAll(true);
+    } finally {
+      jumpingNow = false;
+    }
   }
 
   function togglePlay() {
@@ -1469,56 +1975,11 @@
   }
 
   function renderMarkers() {
-    if (!currentBars.length) return;
-    const minT = currentBars[0].time;
-    const maxT = currentBars[currentBars.length - 1].time;
-    const tf = state.tf;
-    const markers = [];
-
-    const snapTime = (t) => Math.floor(t / tf) * tf;
-
-    for (const h of state.history) {
-      if (h.sym !== state.sym) continue;
-      const ot = snapTime(h.openTs);
-      const ct = snapTime(h.closeTs);
-      if (ot >= minT && ot <= maxT) {
-        markers.push({
-          time: ot,
-          position: h.side === 'BUY' ? 'belowBar' : 'aboveBar',
-          color: '#a3a3a3',
-          shape: h.side === 'BUY' ? 'arrowUp' : 'arrowDown',
-          text: '',
-        });
-      }
-      if (ct >= minT && ct <= maxT) {
-        markers.push({
-          time: ct,
-          position: h.side === 'BUY' ? 'aboveBar' : 'belowBar',
-          color: h.pnlINR >= 0 ? '#e5e5e5' : '#4a4a4a',
-          shape: 'circle',
-          text: '',
-        });
-      }
-    }
-
-    if (state.position && state.position.sym === state.sym) {
-      const ot = snapTime(state.position.openTs);
-      if (ot >= minT && ot <= maxT) {
-        markers.push({
-          time: ot,
-          position: state.position.side === 'BUY' ? 'belowBar' : 'aboveBar',
-          color: '#ffffff',
-          shape: state.position.side === 'BUY' ? 'arrowUp' : 'arrowDown',
-          text: '',
-        });
-      }
-    }
-
-    markers.sort((a, b) => a.time - b.time);
-    series.setMarkers(markers);
+    // Clean naked charts — zero trade arrows/markings after trades are taken
+    series.setMarkers([]);
   }
 
-  // 9. Formatting & HUD Updates
+  // 9. Formatting & HUD Updates (IST +05:30)
   function fmtINR(v) {
     const sign = v < 0 ? '-' : '';
     return `${sign}₹${Math.round(Math.abs(v)).toLocaleString('en-IN')}`;
@@ -1530,7 +1991,7 @@
   }
 
   function fmtTs(ts) {
-    const d = new Date(ts * 1000);
+    const d = new Date((ts + IST_OFFSET) * 1000);
     const y = d.getUTCFullYear();
     const mo = String(d.getUTCMonth() + 1).padStart(2, '0');
     const da = String(d.getUTCDate()).padStart(2, '0');
@@ -1618,7 +2079,19 @@
     document.querySelectorAll('.sym-btn').forEach(b => {
       b.classList.toggle('active', b.dataset.sym === state.sym);
     });
-    document.querySelectorAll('.tf-btn').forEach(b => {
+    document.querySelectorAll('.mode-btn').forEach(b => {
+    b.addEventListener('click', e => {
+      e.currentTarget.blur();
+      const m = b.dataset.mode;
+      if (state.mode === m) return;
+      state.mode = m;
+      saveState();
+      renderTeachOverlay();
+      syncChartSize();
+    });
+  });
+
+  document.querySelectorAll('.tf-btn').forEach(b => {
       b.classList.toggle('active', Number(b.dataset.tf) === state.tf);
     });
     document.getElementById('btn-set-sl').classList.toggle('active', pickMode === 'SL');
@@ -1675,6 +2148,7 @@
     series.setData(currentBars);
     renderHlines();
     renderPositionLines();
+    renderTeachOverlay();
     renderMarkers();
     renderHUD();
     if (resetView) {
@@ -1764,6 +2238,7 @@
           title: `SL ${fmtSignedINR(levelPnlINR(p, p.sl))}`,
         });
       }
+      if (state.mode === 'teach') renderTeachOverlay();
     } else if (target.kind === 'tp') {
       if (p.side === 'BUY') val = Math.max(val, Number((q.bid + minGap).toFixed(ds.decimals)));
       else val = Math.min(val, Number((q.ask - minGap).toFixed(ds.decimals)));
@@ -1774,6 +2249,7 @@
           title: `TP ${fmtSignedINR(levelPnlINR(p, p.tp))}`,
         });
       }
+      if (state.mode === 'teach') renderTeachOverlay();
     }
   }
 
@@ -1800,6 +2276,18 @@
 
   let longPressTimer = null;
   let lpStartX = 0, lpStartY = 0;
+  let placeLineArmed = false;
+
+  function setPlaceLineArmed(on) {
+    placeLineArmed = Boolean(on);
+    const btn = document.getElementById('m-btn-line');
+    if (btn) btn.classList.toggle('active', placeLineArmed);
+    if (placeLineArmed) {
+      setHint('TAP & DRAG ON CHART TO PLACE LINE');
+    } else if (!pickMode && !kbMode) {
+      setHint('');
+    }
+  }
 
   function cancelLongPress() {
     if (longPressTimer) { clearTimeout(longPressTimer); longPressTimer = null; }
@@ -1808,6 +2296,31 @@
   chartEl.addEventListener('pointerdown', e => {
     if (e.button !== 0 || pickMode) return;
     const isTouch = e.pointerType === 'touch';
+
+    // Mobile/tap-and-drag line placement mode: touch anywhere to spawn & immediately slide line!
+    if (placeLineArmed) {
+      cancelLongPress();
+      const rect = chartEl.getBoundingClientRect();
+      const y = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
+      const price = series.coordinateToPrice(y);
+      if (price != null && isFinite(price)) {
+        const ds = datasets[state.sym];
+        const list = state.hlines[state.sym] || (state.hlines[state.sym] = []);
+        const newIdx = list.push(Number(price.toFixed(ds.decimals))) - 1;
+        setPlaceLineArmed(false);
+        renderHlines();
+        draggingLine = { kind: 'hline', idx: newIdx };
+        dragPointerId = e.pointerId;
+        e.stopPropagation();
+        e.preventDefault();
+        chart.applyOptions({ handleScroll: false, handleScale: false });
+        chartEl.style.cursor = 'ns-resize';
+        if (navigator.vibrate) try { navigator.vibrate(10); } catch (_) {}
+        try { chartEl.setPointerCapture(e.pointerId); } catch (_) {}
+      }
+      return;
+    }
+
     const hit = hitTestLine(e.clientY, isTouch);
     if (hit) {
       cancelLongPress();
@@ -1817,14 +2330,16 @@
       e.preventDefault();
       chart.applyOptions({ handleScroll: false, handleScale: false });
       chartEl.style.cursor = 'ns-resize';
+      if (isTouch && navigator.vibrate) try { navigator.vibrate(8); } catch (_) {}
       try { chartEl.setPointerCapture(e.pointerId); } catch (_) {}
       return;
     }
-    // Mobile touch long-press (450ms) places a horizontal line at finger
+    // Mobile touch long-press (450ms) places a horizontal line & lets you drag immediately
     if (isTouch) {
       cancelLongPress();
       lpStartX = e.clientX;
       lpStartY = e.clientY;
+      const pid = e.pointerId;
       longPressTimer = setTimeout(() => {
         longPressTimer = null;
         const rect = chartEl.getBoundingClientRect();
@@ -1834,10 +2349,13 @@
         if (price == null || !isFinite(price)) return;
         const ds = datasets[state.sym];
         const list = state.hlines[state.sym] || (state.hlines[state.sym] = []);
-        list.push(Number(price.toFixed(ds.decimals)));
+        const newIdx = list.push(Number(price.toFixed(ds.decimals))) - 1;
         if (navigator.vibrate) try { navigator.vibrate(12); } catch (_) {}
         saveState();
         renderHlines();
+        draggingLine = { kind: 'hline', idx: newIdx };
+        dragPointerId = pid;
+        chart.applyOptions({ handleScroll: false, handleScale: false });
       }, 450);
     }
   }, true);
@@ -1902,16 +2420,34 @@
 
   // 11. Event Wiring
   document.querySelectorAll('.sym-btn').forEach(b => {
-    b.addEventListener('click', () => {
+    b.addEventListener('click', async () => {
       if (state.sym === b.dataset.sym) return;
+      cancelAutoJump();
       stopPlay();
       clearKbMode();
       state.sym = b.dataset.sym;
       state.customLot = null;
       pickMode = null;
       document.getElementById('pick-hint').style.display = 'none';
+      if (state.cursorTs[state.sym] > 1700000000) {
+        await ensureDatasetForTs(state.sym, state.cursorTs[state.sym]);
+      } else {
+        await pickTrueRandomActiveSpot(state.sym);
+      }
       saveState();
       renderAll(true);
+    });
+  });
+
+  document.querySelectorAll('.mode-btn').forEach(b => {
+    b.addEventListener('click', e => {
+      e.currentTarget.blur();
+      const m = b.dataset.mode;
+      if (state.mode === m) return;
+      state.mode = m;
+      saveState();
+      renderTeachOverlay();
+      syncChartSize();
     });
   });
 
@@ -2034,8 +2570,9 @@
     renderAll();
   });
 
-  document.getElementById('btn-reset').addEventListener('click', e => {
+  document.getElementById('btn-reset').addEventListener('click', async e => {
     e.currentTarget.blur();
+    cancelAutoJump();
     stopPlay();
     clearKbMode();
     state.balanceINR = INITIAL_INR;
@@ -2043,10 +2580,10 @@
     state.hlines = { BTCUSD: [], ETHUSD: [] };
     state.position = null;
     state.history = [];
-    state.cursors.BTCUSD = randomCursor(datasets.BTCUSD);
-    state.cursors.ETHUSD = randomCursor(datasets.ETHUSD);
+    state.cursorTs = { BTCUSD: 0, ETHUSD: 0 };
     pickMode = null;
     document.getElementById('pick-hint').style.display = 'none';
+    await pickTrueRandomActiveSpot(state.sym);
     saveState();
     renderAll(true);
   });
@@ -2363,6 +2900,12 @@
         closeTrade(state.position.side === 'BUY' ? q.bid : q.ask, q.ts, 'MAN');
         renderAll();
       }
+    } else if (e.key === 't' || e.key === 'T') {
+      clearKbMode();
+      state.mode = state.mode === 'teach' ? 'trade' : 'teach';
+      saveState();
+      renderTeachOverlay();
+      syncChartSize();
     } else if (e.key === 'h' || e.key === 'H') {
       clearKbMode();
       histLayer.classList.toggle('open');
@@ -2446,11 +2989,7 @@
     saveState(); renderHUD();
   });
   document.getElementById('m-btn-line').addEventListener('click', () => {
-    const ds = datasets[state.sym];
-    const q = currentQuotes(state.sym);
-    const list = state.hlines[state.sym] || (state.hlines[state.sym] = []);
-    list.push(Number(q.bid.toFixed(ds.decimals)));
-    saveState(); renderHlines();
+    setPlaceLineArmed(!placeLineArmed);
   });
   document.getElementById('m-btn-clear').addEventListener('click', () => {
     state.hlines[state.sym] = [];
@@ -2474,8 +3013,17 @@
   }
   window.addEventListener('resize', syncChartSize);
 
-  renderAll(true);
-  pullCloudState(true);
+  async function bootstrap() {
+    const savedTs = state.cursorTs[state.sym];
+    if (savedTs && savedTs > 1700000000) {
+      await ensureDatasetForTs(state.sym, savedTs);
+    } else {
+      await pickTrueRandomActiveSpot(state.sym);
+    }
+    renderAll(true);
+    await pullCloudState(true);
+  }
+  bootstrap();
 
   window.addEventListener('focus', () => pullCloudState(false));
   document.addEventListener('visibilitychange', () => {
