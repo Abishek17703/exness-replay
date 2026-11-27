@@ -182,6 +182,23 @@
     margin: 0 6px;
   }
 
+  .kb-legend {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    color: #3f3f3f;
+    font-size: 10px;
+    letter-spacing: 0.03em;
+    white-space: nowrap;
+  }
+  .kb-legend span b {
+    color: #636363;
+    font-weight: 500;
+  }
+  @media (max-width: 1100px) {
+    .kb-legend { display: none; }
+  }
+
   /* Frameless full-black history overlay */
   #history-layer {
     position: fixed;
@@ -293,13 +310,21 @@
   <div id="hline-controls"></div>
 </div>
 
-<!-- BOTTOM EDGE: Timestamp/Spread | Replay Arrows + Dynamic Lot + Trade Actions -->
+<!-- BOTTOM EDGE: Timestamp/Spread | Shortcuts | Replay Arrows + Dynamic Lot + Trade Actions -->
 <div class="edge edge-bottom">
   <div class="row">
     <span class="metric-dim" id="m-time">--</span>
     <span class="metric-dim" id="m-spread">--</span>
     <div class="sep"></div>
     <button id="btn-clear-lines" title="Clear all drawings (C)" disabled>clear</button>
+  </div>
+
+  <div class="kb-legend">
+    <span><b>↑↵</b> buy</span>
+    <span><b>↓↵</b> sell</span>
+    <span><b>space</b> line</span>
+    <span><b>ctrl+space</b> select</span>
+    <span><b>↵↵</b> close</span>
   </div>
 
   <div class="row">
@@ -634,6 +659,10 @@
 
   let priceLines = { entry: null, sl: null, tp: null };
   let pickMode = null; // 'SL' | 'TP' | null
+  let kbMode = null; // null | 'arm-buy' | 'arm-sell' | 'confirm-close' | 'place-line' | 'select-line' | 'confirm-del-line'
+  let draftLineObj = null;
+  let draftPrice = null;
+  let selectedLineIdx = -1;
   let playTimer = null;
   let currentBars = [];
 
@@ -949,6 +978,7 @@
 
   function jumpRandomDate() {
     stopPlay();
+    if (typeof clearKbMode === 'function') clearKbMode();
     if (state.position && state.position.sym === state.sym) {
       const q = currentQuotes(state.sym);
       closeTrade(state.position.side === 'BUY' ? q.bid : q.ask, q.ts, 'JMP');
@@ -1033,13 +1063,14 @@
 
     for (let i = 0; i < list.length; i++) {
       const price = list[i];
+      const isSel = (kbMode === 'select-line' || kbMode === 'confirm-del-line') && i === selectedLineIdx;
       hlineObjs.push(series.createPriceLine({
         price,
-        color: '#6e6e6e',
-        lineWidth: 1,
+        color: isSel ? '#ffffff' : '#6e6e6e',
+        lineWidth: isSel ? 2 : 1,
         lineStyle: LightweightCharts.LineStyle.Solid,
         axisLabelVisible: true,
-        title: '',
+        title: isSel ? 'SEL' : '',
       }));
 
       const btn = document.createElement('button');
@@ -1476,6 +1507,7 @@
     b.addEventListener('click', () => {
       if (state.sym === b.dataset.sym) return;
       stopPlay();
+      clearKbMode();
       state.sym = b.dataset.sym;
       state.customLot = null;
       pickMode = null;
@@ -1567,10 +1599,12 @@
     renderHUD();
   });
 
-  document.getElementById('btn-buy').addEventListener('click', () => openTrade('BUY'));
-  document.getElementById('btn-sell').addEventListener('click', () => openTrade('SELL'));
-  document.getElementById('btn-close').addEventListener('click', () => {
+  document.getElementById('btn-buy').addEventListener('click', e => { e.currentTarget.blur(); clearKbMode(); openTrade('BUY'); });
+  document.getElementById('btn-sell').addEventListener('click', e => { e.currentTarget.blur(); clearKbMode(); openTrade('SELL'); });
+  document.getElementById('btn-close').addEventListener('click', e => {
+    e.currentTarget.blur();
     if (!state.position) return;
+    clearKbMode();
     const q = currentQuotes(state.position.sym);
     closeTrade(state.position.side === 'BUY' ? q.bid : q.ask, q.ts, 'MAN');
     renderAll();
@@ -1578,17 +1612,20 @@
 
   const setPick = (mode) => {
     if (!state.position || state.position.sym !== state.sym) return;
+    clearKbMode();
     pickMode = pickMode === mode ? null : mode;
     const hint = document.getElementById('pick-hint');
     hint.textContent = pickMode ? `CLICK ${pickMode}` : '';
     hint.style.display = pickMode ? 'block' : 'none';
     renderHUD();
   };
-  document.getElementById('btn-set-sl').addEventListener('click', () => setPick('SL'));
-  document.getElementById('btn-set-tp').addEventListener('click', () => setPick('TP'));
+  document.getElementById('btn-set-sl').addEventListener('click', e => { e.currentTarget.blur(); setPick('SL'); });
+  document.getElementById('btn-set-tp').addEventListener('click', e => { e.currentTarget.blur(); setPick('TP'); });
 
   const histLayer = document.getElementById('history-layer');
-  document.getElementById('btn-hist').addEventListener('click', () => {
+  document.getElementById('btn-hist').addEventListener('click', e => {
+    e.currentTarget.blur();
+    clearKbMode();
     histLayer.classList.toggle('open');
     if (histLayer.classList.contains('open')) renderHistory();
   });
@@ -1599,8 +1636,10 @@
     renderAll();
   });
 
-  document.getElementById('btn-reset').addEventListener('click', () => {
+  document.getElementById('btn-reset').addEventListener('click', e => {
+    e.currentTarget.blur();
     stopPlay();
+    clearKbMode();
     state.balanceINR = INITIAL_INR;
     state.customLot = null;
     state.hlines = { BTCUSD: [], ETHUSD: [] };
@@ -1614,6 +1653,134 @@
     renderAll(true);
   });
 
+  // 12. Keyboard Workflow State Machine
+  function setHint(text) {
+    const hint = document.getElementById('pick-hint');
+    if (text) {
+      hint.textContent = text;
+      hint.style.display = 'block';
+    } else {
+      hint.textContent = '';
+      hint.style.display = 'none';
+    }
+  }
+
+  function removeDraftLine() {
+    if (draftLineObj) {
+      series.removePriceLine(draftLineObj);
+      draftLineObj = null;
+    }
+    draftPrice = null;
+  }
+
+  function clearKbMode() {
+    const wasSelecting = kbMode === 'select-line' || kbMode === 'confirm-del-line';
+    kbMode = null;
+    selectedLineIdx = -1;
+    removeDraftLine();
+    document.getElementById('btn-buy').classList.remove('armed');
+    document.getElementById('btn-sell').classList.remove('armed');
+    if (!pickMode) setHint('');
+    if (wasSelecting) renderHlines();
+  }
+
+  function getLineStep(e) {
+    const h = chartEl.clientHeight || 600;
+    const pTop = series.coordinateToPrice(20);
+    const pBot = series.coordinateToPrice(h - 40);
+    const ds = datasets[state.sym];
+    const q = currentQuotes(state.sym);
+    let base = (pTop != null && pBot != null && isFinite(pTop) && isFinite(pBot))
+      ? Math.abs(pTop - pBot) * 0.015
+      : q.bid * 0.001;
+    if (e.shiftKey) base *= 4;
+    else if (e.altKey) base *= 0.25;
+    return Math.max(base, 1 / Math.pow(10, ds.decimals));
+  }
+
+  function startPlaceLine() {
+    clearKbMode();
+    pickMode = null;
+    const ds = datasets[state.sym];
+    const q = currentQuotes(state.sym);
+    kbMode = 'place-line';
+    draftPrice = Number(q.bid.toFixed(ds.decimals));
+    draftLineObj = series.createPriceLine({
+      price: draftPrice,
+      color: '#d4d4d4',
+      lineWidth: 1,
+      lineStyle: LightweightCharts.LineStyle.Dashed,
+      axisLabelVisible: true,
+      title: 'LINE',
+    });
+    setHint('LINE · ↑↓ MOVE · ↵ PLACE · ESC');
+  }
+
+  function sortedLineIndicesDesc() {
+    const list = state.hlines[state.sym] || [];
+    return list.map((p, idx) => ({ p, idx })).sort((a, b) => b.p - a.p).map(x => x.idx);
+  }
+
+  function enterSelectLine(cycle = false) {
+    const list = state.hlines[state.sym] || [];
+    if (!list.length) {
+      clearKbMode();
+      return;
+    }
+    const order = sortedLineIndicesDesc();
+    if (!cycle || kbMode !== 'select-line') {
+      removeDraftLine();
+      pickMode = null;
+      document.getElementById('btn-buy').classList.remove('armed');
+      document.getElementById('btn-sell').classList.remove('armed');
+      kbMode = 'select-line';
+      // Start at line closest to current price
+      const q = currentQuotes(state.sym);
+      let best = order[0], bestD = Infinity;
+      for (const idx of order) {
+        const d = Math.abs(list[idx] - q.bid);
+        if (d < bestD) { bestD = d; best = idx; }
+      }
+      selectedLineIdx = best;
+    } else {
+      const curPos = order.indexOf(selectedLineIdx);
+      selectedLineIdx = order[(curPos + 1) % order.length];
+    }
+    updateSelectHint();
+    renderHlines();
+  }
+
+  function updateSelectHint() {
+    const list = state.hlines[state.sym] || [];
+    if (!list.length || selectedLineIdx < 0 || selectedLineIdx >= list.length) {
+      clearKbMode();
+      return;
+    }
+    const order = sortedLineIndicesDesc();
+    const rank = order.indexOf(selectedLineIdx) + 1;
+    setHint(`LINE ${rank}/${list.length} · ↑↓ · DEL / ↵ DEL · ESC`);
+  }
+
+  function deleteSelectedLine() {
+    const list = state.hlines[state.sym] || [];
+    if (selectedLineIdx < 0 || selectedLineIdx >= list.length) {
+      clearKbMode();
+      return;
+    }
+    list.splice(selectedLineIdx, 1);
+    saveState();
+    if (list.length === 0) {
+      clearKbMode();
+      renderHlines();
+    } else {
+      kbMode = 'select-line';
+      const order = sortedLineIndicesDesc();
+      selectedLineIdx = order[0];
+      updateSelectHint();
+      renderHlines();
+    }
+  }
+
   // Keyboard shortcuts
   window.addEventListener('keydown', e => {
     if (document.activeElement && document.activeElement.tagName === 'INPUT') {
@@ -1621,42 +1788,194 @@
       return;
     }
     if (e.key === 'Escape') {
-      histLayer.classList.remove('open');
+      e.preventDefault();
+      if (histLayer.classList.contains('open')) {
+        histLayer.classList.remove('open');
+        return;
+      }
+      if (kbMode === 'confirm-del-line') {
+        kbMode = 'select-line';
+        updateSelectHint();
+        renderHlines();
+        return;
+      }
       pickMode = null;
-      document.getElementById('pick-hint').style.display = 'none';
+      clearKbMode();
       renderHUD();
       return;
     }
     if (histLayer.classList.contains('open')) return;
-    if (e.key === 'ArrowRight') {
+
+    // Ctrl + Space -> Select drawn horizontal line (or cycle)
+    if (e.code === 'Space' && e.ctrlKey) {
       e.preventDefault();
+      enterSelectLine(kbMode === 'select-line');
+      return;
+    }
+
+    // Active mode handlers
+    if (kbMode === 'place-line') {
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        const ds = datasets[state.sym];
+        const step = getLineStep(e);
+        draftPrice = Number((draftPrice + (e.key === 'ArrowUp' ? step : -step)).toFixed(ds.decimals));
+        if (draftLineObj) draftLineObj.applyOptions({ price: draftPrice });
+        return;
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const price = draftPrice;
+        clearKbMode();
+        if (price != null && isFinite(price)) {
+          const list = state.hlines[state.sym] || (state.hlines[state.sym] = []);
+          list.push(price);
+          saveState();
+          renderHlines();
+        }
+        return;
+      }
+      if (e.code === 'Space') {
+        e.preventDefault();
+        clearKbMode();
+        return;
+      }
+    }
+
+    if (kbMode === 'select-line') {
+      const order = sortedLineIndicesDesc();
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (order.length > 0) {
+          const curPos = Math.max(0, order.indexOf(selectedLineIdx));
+          const delta = e.key === 'ArrowUp' ? -1 : 1;
+          selectedLineIdx = order[(curPos + delta + order.length) % order.length];
+          updateSelectHint();
+          renderHlines();
+        }
+        return;
+      }
+      if (e.key === 'Delete' || e.key === 'Backspace' || e.key === 'd' || e.key === 'D') {
+        e.preventDefault();
+        deleteSelectedLine();
+        return;
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        kbMode = 'confirm-del-line';
+        setHint('DELETE LINE · ↵ OK / ESC');
+        return;
+      }
+    }
+
+    if (kbMode === 'confirm-del-line') {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        deleteSelectedLine();
+        return;
+      }
+      return;
+    }
+
+    if (kbMode === 'confirm-close') {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        clearKbMode();
+        if (state.position) {
+          const q = currentQuotes(state.position.sym);
+          closeTrade(state.position.side === 'BUY' ? q.bid : q.ask, q.ts, 'MAN');
+          renderAll();
+        }
+        return;
+      }
+    }
+
+    if (kbMode === 'arm-buy' || kbMode === 'arm-sell') {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const side = kbMode === 'arm-buy' ? 'BUY' : 'SELL';
+        clearKbMode();
+        openTrade(side);
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        kbMode = 'arm-buy';
+        document.getElementById('btn-buy').classList.add('armed');
+        document.getElementById('btn-sell').classList.remove('armed');
+        setHint('BUY · ↵ OK / ESC');
+        return;
+      }
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        kbMode = 'arm-sell';
+        document.getElementById('btn-sell').classList.add('armed');
+        document.getElementById('btn-buy').classList.remove('armed');
+        setHint('SELL · ↵ OK / ESC');
+        return;
+      }
+    }
+
+    // Idle shortcuts
+    if (e.key === 'ArrowUp' && !state.position) {
+      e.preventDefault();
+      clearKbMode();
+      kbMode = 'arm-buy';
+      document.getElementById('btn-buy').classList.add('armed');
+      setHint('BUY · ↵ OK / ESC');
+    } else if (e.key === 'ArrowDown' && !state.position) {
+      e.preventDefault();
+      clearKbMode();
+      kbMode = 'arm-sell';
+      document.getElementById('btn-sell').classList.add('armed');
+      setHint('SELL · ↵ OK / ESC');
+    } else if (e.key === 'Enter' && state.position) {
+      e.preventDefault();
+      clearKbMode();
+      kbMode = 'confirm-close';
+      const pnlINR = getFloatingPnLUSD() * datasets[state.position.sym].usdinr;
+      setHint(`CLOSE ${fmtSignedINR(pnlINR)} · ↵ OK / ESC`);
+    } else if (e.code === 'Space' && !e.ctrlKey) {
+      e.preventDefault();
+      stopPlay();
+      startPlaceLine();
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      clearKbMode();
       stopPlay();
       stepForwardBars(e.shiftKey ? 10 : 1);
     } else if (e.key === 'ArrowLeft') {
       e.preventDefault();
+      clearKbMode();
       stopPlay();
       stepBackOne();
-    } else if (e.key === ' ') {
+    } else if (e.key === 'p' || e.key === 'P') {
       e.preventDefault();
       togglePlay();
     } else if (e.key === 'b' || e.key === 'B') {
+      clearKbMode();
       openTrade('BUY');
     } else if (e.key === 's' || e.key === 'S') {
+      clearKbMode();
       openTrade('SELL');
     } else if (e.key === 'x' || e.key === 'X') {
       if (state.position) {
+        clearKbMode();
         const q = currentQuotes(state.position.sym);
         closeTrade(state.position.side === 'BUY' ? q.bid : q.ask, q.ts, 'MAN');
         renderAll();
       }
     } else if (e.key === 'h' || e.key === 'H') {
+      clearKbMode();
       histLayer.classList.toggle('open');
       if (histLayer.classList.contains('open')) renderHistory();
     } else if (e.key === 'c' || e.key === 'C') {
+      clearKbMode();
       state.hlines[state.sym] = [];
       saveState();
       renderHlines();
     } else if (e.key >= '1' && e.key <= '9') {
+      clearKbMode();
       state.tf = TF_LIST[Number(e.key) - 1];
       saveState();
       renderAll(true);
