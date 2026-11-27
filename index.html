@@ -303,7 +303,7 @@
   </div>
 
   <div class="row">
-    <div class="group">
+    <div class="group" style="gap: 6px;">
       <button class="ctrl-btn" id="btn-prev" title="Prev (←)">‹</button>
       <button class="ctrl-btn" id="btn-play" title="Play/Pause (Space)">▶</button>
       <button class="ctrl-btn" id="btn-next" title="Next (→)">›</button>
@@ -483,6 +483,7 @@
   let syncTimer = null;
   let pendingPush = false;
   let isSyncing = false;
+  let localSeq = 0;
 
   async function pushCloudState(useKeepalive = false) {
     if (syncTimer) { clearTimeout(syncTimer); syncTimer = null; }
@@ -512,8 +513,10 @@
     if (isSyncing || pendingPush || syncTimer) return;
     if (typeof draggingLine !== 'undefined' && draggingLine) return;
     isSyncing = true;
+    const seqBefore = localSeq;
     try {
       const res = await fetch(CLOUD_URL, { cache: 'no-store' });
+      if (seqBefore !== localSeq || pendingPush || syncTimer) return;
       if (res.status === 404) {
         if (isInit) {
           if (!state.updatedAt) state.updatedAt = Date.now();
@@ -523,6 +526,7 @@
       }
       if (!res.ok) return;
       const doc = await res.json();
+      if (seqBefore !== localSeq || pendingPush || syncTimer) return;
       const jsonStr = doc && doc.fields && doc.fields.json && doc.fields.json.stringValue;
       const cloudTs = Number(doc && doc.fields && doc.fields.updatedAt && doc.fields.updatedAt.integerValue || 0);
       if (!jsonStr) return;
@@ -547,7 +551,10 @@
   }
 
   function saveState(skipCloud = false) {
-    if (!skipCloud) state.updatedAt = Date.now();
+    if (!skipCloud) {
+      localSeq++;
+      state.updatedAt = Date.now();
+    }
     try {
       localStorage.setItem(LOCAL_KEY, JSON.stringify(state));
     } catch (_) {}
@@ -853,29 +860,37 @@
     return false;
   }
 
-  // 7. Replay Stepping & Skipping
+  // 7. Replay Stepping & Skipping (Incremental series.update — zero window-shift jumps)
   function stepForwardBars(barCount) {
     const ds = datasets[state.sym];
     const tf = state.tf;
-    let cur = state.cursors[state.sym];
+    const cur = state.cursors[state.sym];
     if (cur >= ds.n - 1) { stopPlay(); return; }
 
     let targetIdx;
+    const addedBars = [];
+
     if (tf === 60) {
       targetIdx = Math.min(ds.n - 1, cur + barCount);
+      for (let i = cur + 1; i <= targetIdx; i++) {
+        addedBars.push({ time: ds.ts[i], open: ds.o[i], high: ds.h[i], low: ds.l[i], close: ds.c[i] });
+      }
     } else {
       const buckets = ds.tfCache[tf];
-      // Find current bucket
       let lo = 0, hi = buckets.length - 1, pos = 0;
       while (lo <= hi) {
         const mid = (lo + hi) >> 1;
         if (buckets[mid].startIdx <= cur) { pos = mid; lo = mid + 1; }
         else hi = mid - 1;
       }
-      // If currently mid-bucket, first step completes current bucket; otherwise advance barCount buckets
       const isMid = cur < buckets[pos].endIdx;
+      const startPos = isMid ? pos : pos + 1;
       const targetPos = Math.min(buckets.length - 1, pos + (isMid ? barCount - 1 : barCount));
       targetIdx = buckets[targetPos].endIdx;
+      for (let p = startPos; p <= targetPos; p++) {
+        const b = buckets[p];
+        addedBars.push({ time: b.time, open: b.open, high: b.high, low: b.low, close: b.close });
+      }
     }
 
     // Run 1-minute Exness intrabar simulation for every bar between cur+1 and targetIdx
@@ -883,14 +898,29 @@
       state.cursors[state.sym] = i;
       if (state.position && state.position.sym === state.sym) {
         if (checkPositionOn1mBar(ds, i)) {
-          // Stop on TP/SL hit if playing so trader sees the fill cleanly
           if (playTimer) stopPlay();
         }
       }
     }
 
+    // Incrementally update Lightweight Charts without shifting the array window
+    for (const bar of addedBars) {
+      const last = currentBars[currentBars.length - 1];
+      if (last && last.time === bar.time) {
+        currentBars[currentBars.length - 1] = bar;
+      } else {
+        currentBars.push(bar);
+      }
+      series.update(bar);
+    }
+
     saveState();
-    renderAll();
+    renderPositionLines();
+    renderMarkers();
+    renderHUD();
+    if (document.getElementById('history-layer').classList.contains('open')) {
+      renderHistory();
+    }
   }
 
   function stepBackOne() {
@@ -1465,11 +1495,26 @@
     });
   });
 
-  document.getElementById('btn-prev').addEventListener('click', () => { stopPlay(); stepBackOne(); });
-  document.getElementById('btn-play').addEventListener('click', togglePlay);
-  document.getElementById('btn-next').addEventListener('click', () => { stopPlay(); stepForwardBars(1); });
-  document.getElementById('btn-skip').addEventListener('click', () => { stopPlay(); stepForwardBars(10); });
-  document.getElementById('btn-jump').addEventListener('click', jumpRandomDate);
+  let lastStepClick = 0;
+  document.getElementById('btn-prev').addEventListener('click', e => {
+    e.currentTarget.blur();
+    const now = performance.now();
+    if (now - lastStepClick < 70) return;
+    lastStepClick = now;
+    stopPlay();
+    stepBackOne();
+  });
+  document.getElementById('btn-play').addEventListener('click', e => { e.currentTarget.blur(); togglePlay(); });
+  document.getElementById('btn-next').addEventListener('click', e => {
+    e.currentTarget.blur();
+    const now = performance.now();
+    if (now - lastStepClick < 70) return;
+    lastStepClick = now;
+    stopPlay();
+    stepForwardBars(1);
+  });
+  document.getElementById('btn-skip').addEventListener('click', e => { e.currentTarget.blur(); stopPlay(); stepForwardBars(10); });
+  document.getElementById('btn-jump').addEventListener('click', e => { e.currentTarget.blur(); jumpRandomDate(); });
   document.getElementById('btn-clear-lines').addEventListener('click', () => {
     state.hlines[state.sym] = [];
     saveState();
@@ -1631,11 +1676,6 @@
     else pullCloudState(false);
   });
   window.addEventListener('pagehide', flushCloud);
-  setInterval(() => {
-    if (document.visibilityState === 'visible' && !playTimer && !draggingLine) {
-      pullCloudState(false);
-    }
-  }, 10000);
 })();
 </script>
 </body>
