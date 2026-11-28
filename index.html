@@ -1430,20 +1430,15 @@
         rr: 1.5,
       };
     } else if (pd) {
-      const dH = pd.pdh - cur.close;
-      const dL = cur.close - pd.pdl;
       if (cur.close > pd.pdh) {
-        cue = `ABOVE PDH ${pd.pdh.toFixed(ds.decimals)} · WAIT pullback or fresh day break`;
+        cue = `already broke high · skip to next`;
       } else if (cur.close < pd.pdl) {
-        cue = `BELOW PDL ${pd.pdl.toFixed(ds.decimals)} · WAIT pullback or fresh day break`;
+        cue = `already broke low · skip to next`;
       } else {
-        const closer = dH < dL
-          ? `near PDH ${pd.pdh.toFixed(ds.decimals)} (+${dH.toFixed(0)})`
-          : `near PDL ${pd.pdl.toFixed(ds.decimals)} (-${dL.toFixed(0)})`;
-        cue = `INSIDE PDH/PDL · ${closer} · wait 15m body close outside`;
+        cue = `wait for candle to close above HIGH or below LOW`;
       }
     } else {
-      cue = `WAIT clean PDH/PDL breakout`;
+      cue = `wait for a clean breakout`;
     }
 
     return { trend, res, sup, isPD: Boolean(pd), atr, setup, cue, riskINR: Math.round(riskINR), riskPct };
@@ -1466,14 +1461,14 @@
     const a = analyzePriceAction();
     lastAnalysis = a;
     if (!a) {
-      bar.innerHTML = `<span class="t-dim">loading structure…</span>`;
+      bar.innerHTML = `<span class="t-dim">loading…</span>`;
       return;
     }
 
     const ds = datasets[state.sym];
     const p = state.position;
 
-    // Draw clean PDH / PDL institutional S/R lines in Teach Mode
+    // Simple HIGH / LOW lines (yesterday's high and low)
     if (a.res != null) {
       teachLines.push(series.createPriceLine({
         price: a.res,
@@ -1481,7 +1476,7 @@
         lineWidth: 1,
         lineStyle: LightweightCharts.LineStyle.Dotted,
         axisLabelVisible: true,
-        title: a.isPD ? 'PDH' : 'RES',
+        title: 'HIGH',
       }));
     }
     if (a.sup != null) {
@@ -1491,47 +1486,39 @@
         lineWidth: 1,
         lineStyle: LightweightCharts.LineStyle.Dotted,
         axisLabelVisible: true,
-        title: a.isPD ? 'PDL' : 'SUP',
+        title: 'LOW',
       }));
     }
 
-    // Active position live SL/TP/Lot coaching
+    // Active position — ultra-simple plain English feedback
     if (p && p.sym === state.sym) {
       const slDist = p.sl ? Math.abs(p.entry - p.sl) : 0;
       const tpDist = p.tp ? Math.abs(p.tp - p.entry) : 0;
-      const riskVal = slDist * p.lot * ds.contractSize * ds.usdinr;
+      const riskVal = Math.round(slDist * p.lot * ds.contractSize * ds.usdinr);
+      const rewardVal = Math.round(tpDist * p.lot * ds.contractSize * ds.usdinr);
       const eq = Math.max(1, getEquityINR());
       const riskPctLive = (riskVal / eq) * 100;
-      const rrLive = slDist > 0 ? tpDist / slDist : 0;
 
-      const checks = [];
-      if (slDist < a.atr * 0.9) checks.push(`<span class="t-warn">⚠ SL tight (<1 ATR wick risk)</span>`);
-      else checks.push(`<span class="t-bright">✓ SL ${(slDist / a.atr).toFixed(1)}x ATR</span>`);
-      if (riskPctLive > 2.0) checks.push(`<span class="t-warn">⚠ Risk ${riskPctLive.toFixed(1)}% high</span>`);
-      else checks.push(`<span>Risk ₹${Math.round(riskVal)} (${riskPctLive.toFixed(1)}%)</span>`);
-      if (rrLive < 1.2) checks.push(`<span class="t-warn">⚠ R:R 1:${rrLive.toFixed(1)} low</span>`);
-      else checks.push(`<span class="t-bright">TP 1:${rrLive.toFixed(1)}</span>`);
+      let msg = `<span class="t-bright">good setup</span> · risk ₹${riskVal} to make ₹${rewardVal}`;
+      if (slDist < a.atr * 0.9) msg = `<span class="t-warn">SL too close</span> · drag SL wider`;
+      else if (riskPctLive > 2.0) msg = `<span class="t-warn">risk too high (₹${riskVal})</span> · use smaller lot`;
+      else if (rewardVal < riskVal * 1.2) msg = `<span class="t-warn">target too small</span> · drag TP farther`;
 
-      bar.innerHTML = `<span><b>${p.side}</b> ${p.lot.toFixed(2)}</span><span>${checks.join(' · ')}</span>`;
+      bar.innerHTML = `<span>${msg}</span>`;
       return;
     }
 
-    // No open trade: show PDH/PDL Breakout + Exact SL/TP/Lot Formula
-    const trendTag = a.trend === 'UP'
-      ? `<span class="t-bright">UP (HH/HL)</span>`
-      : a.trend === 'DOWN'
-        ? `<span class="t-bright">DOWN (LH/LL)</span>`
-        : `<span class="t-dim">RANGE</span>`;
-
+    // No open trade — ultra-simple plain cue
     if (a.setup) {
       const s = a.setup;
+      const rewardINR = Math.round(s.tpDist * s.lot * ds.contractSize * ds.usdinr);
       teachLines.push(series.createPriceLine({
         price: s.sl,
         color: '#7a3333',
         lineWidth: 1,
         lineStyle: LightweightCharts.LineStyle.Dotted,
         axisLabelVisible: true,
-        title: `IDEA SL`,
+        title: 'SL',
       }));
       teachLines.push(series.createPriceLine({
         price: s.tp,
@@ -1539,15 +1526,12 @@
         lineWidth: 1,
         lineStyle: LightweightCharts.LineStyle.Dotted,
         axisLabelVisible: true,
-        title: `IDEA TP`,
+        title: 'TP',
       }));
       const cls = s.side === 'BUY' ? 't-setup-buy' : 't-setup-sell';
-      bar.innerHTML = `
-        <span class="${cls}">A+ ${s.side} ${s.kind}</span>
-        <span>LOT <b class="t-bright">${s.lot.toFixed(2)}</b> (₹${s.riskINR} / 1.5x ATR) · SL <b class="t-bright">${s.sl}</b> · TP <b class="t-bright">${s.tp}</b> (1:1.5)</span>
-      `;
+      bar.innerHTML = `<span class="${cls}">${s.side} NOW</span><span>lot <b class="t-bright">${s.lot.toFixed(2)}</b> · risk ₹${s.riskINR} to make ₹${rewardINR}</span>`;
     } else {
-      bar.innerHTML = `${trendTag}<span>${a.cue} · ${a.riskPct}% risk = ₹${a.riskINR}</span>`;
+      bar.innerHTML = `<span class="t-dim">WAIT</span><span>${a.cue}</span>`;
     }
   }
 
@@ -1634,11 +1618,9 @@
       const hint = document.getElementById('pick-hint');
       let note = '';
       if (state.mode === 'teach' && p.grade) {
-        if (p.grade.atSetup) note = ' · ✓ A+ SETUP';
-        else if (!p.grade.withTrend && p.grade.trend !== 'RANGE') note = ' · ✗ COUNTER-TREND';
-        else note = ' · ✗ MID-RANGE ENTRY';
+        note = p.grade.atSetup ? ' · good entry' : ' · entered early';
       }
-      hint.textContent = `${reason} ${fmtSignedINR(pnlINR)}${note}`;
+      hint.textContent = `${pnlINR >= 0 ? 'WON' : 'LOST'} ${fmtSignedINR(pnlINR)}${note}`;
       hint.style.color = pnlINR > 0 ? '#42c27a' : pnlINR < 0 ? '#e05a5a' : '#737373';
       hint.style.display = 'block';
       const delay = state.mode === 'teach' ? 1700 : 950;
