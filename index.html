@@ -189,6 +189,43 @@
     margin: 0 6px;
   }
 
+  /* Minimal dark monochrome toggle switch */
+  .toggle-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 4px;
+    color: #5a5a5a;
+    font-size: 11px;
+  }
+  .toggle-btn:hover { color: #a3a3a3; }
+  .toggle-btn.active { color: #e5e5e5; }
+  .toggle-track {
+    position: relative;
+    width: 24px;
+    height: 12px;
+    border-radius: 999px;
+    background: #1f1f1f;
+    transition: background 0.15s ease;
+    display: inline-block;
+  }
+  .toggle-track::after {
+    content: '';
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #666666;
+    transition: transform 0.15s ease, background 0.15s ease;
+  }
+  .toggle-btn.active .toggle-track { background: #3d3d3d; }
+  .toggle-btn.active .toggle-track::after {
+    transform: translateX(12px);
+    background: #ffffff;
+  }
+
   .kb-legend {
     display: flex;
     align-items: center;
@@ -645,7 +682,7 @@
     <span class="metric-dim" id="m-spread">--</span>
     <div class="sep"></div>
     <button id="btn-clear-lines" title="Clear all drawings (C)" disabled>clear</button>
-    <button id="btn-autoskip" title="Auto-skip to next chart after trade">auto</button>
+    <button id="btn-autoskip" class="toggle-btn" title="Auto-skip to next chart after trade"><span>auto</span><span class="toggle-track"></span></button>
   </div>
 
   <div class="kb-legend">
@@ -696,7 +733,7 @@
     <div class="mob-meta-right">
       <button id="m-btn-line" title="Tap chart & drag to place line" aria-label="Place horizontal line"><svg width="16" height="12" viewBox="0 0 16 12" fill="none" stroke="currentColor" stroke-width="1.4" style="vertical-align:middle;"><line x1="1" y1="6" x2="11" y2="6"/><line x1="13" y1="3" x2="13" y2="9"/><line x1="10" y1="6" x2="16" y2="6"/></svg></button>
       <button id="m-btn-clear" title="Clear lines" disabled>clr</button>
-      <button id="m-btn-autoskip" title="Auto-skip after trade">auto</button>
+      <button id="m-btn-autoskip" class="toggle-btn" title="Auto-skip after trade"><span>auto</span><span class="toggle-track"></span></button>
       <button id="m-btn-risk">1%</button>
       <button id="m-btn-rr">1:2</button>
     </div>
