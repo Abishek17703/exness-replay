@@ -1758,6 +1758,7 @@
     renderTeachOverlay();
     renderMarkers();
     renderHUD();
+    focusLatestPrice(false);
     if (document.getElementById('history-layer').classList.contains('open')) {
       renderHistory();
     }
@@ -2141,6 +2142,24 @@
     `).join('');
   }
 
+  function focusLatestPrice(resetSpan = false) {
+    const len = currentBars.length;
+    if (!len) return;
+    // Always keep Y-axis auto-scaled to active candles so price never goes off-screen
+    chart.priceScale('right').applyOptions({ autoScale: true });
+    const rightPad = window.innerWidth <= 768 ? 6 : 8;
+    const defaultSpan = window.innerWidth <= 768 ? 52 : 90;
+    const tsApi = chart.timeScale();
+    if (resetSpan) {
+      tsApi.setVisibleLogicalRange({ from: Math.max(0, len - defaultSpan), to: len + rightPad });
+      return;
+    }
+    const curRange = tsApi.getVisibleLogicalRange();
+    const span = curRange ? Math.max(20, Math.min(300, curRange.to - curRange.from)) : defaultSpan;
+    const to = len + rightPad;
+    tsApi.setVisibleLogicalRange({ from: to - span, to });
+  }
+
   function renderAll(resetView = false) {
     const ds = datasets[state.sym];
     if (!ds) return;
@@ -2151,10 +2170,7 @@
     renderTeachOverlay();
     renderMarkers();
     renderHUD();
-    if (resetView) {
-      const len = currentBars.length;
-      chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, len - 95), to: len + 8 });
-    }
+    focusLatestPrice(resetView);
     if (document.getElementById('history-layer').classList.contains('open')) {
       renderHistory();
     }
