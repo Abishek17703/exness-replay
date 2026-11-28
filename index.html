@@ -638,6 +638,8 @@
     <div class="group" id="sym-group">
       <button class="sym-btn active" data-sym="BTCUSD">BTC</button>
       <button class="sym-btn" data-sym="ETHUSD">ETH</button>
+      <button class="sym-btn" data-sym="EURUSD">EUR</button>
+      <button class="sym-btn" data-sym="USDJPY">JPY</button>
     </div>
     <div class="group" id="mode-group">
       <button class="mode-btn active" data-mode="trade" title="Blind practice (T)">TRADE</button>
@@ -823,12 +825,15 @@
   }
 
   // 1. Chunked 24-Month Exness Loader (Instant on-demand monthly binary JS chunks)
+  const ALL_SYMS = ['BTCUSD', 'ETHUSD', 'EURUSD', 'USDJPY'];
+  const SYM_SHORT = { BTCUSD: 'BTC', ETHUSD: 'ETH', EURUSD: 'EUR', USDJPY: 'JPY' };
+  const symShort = s => SYM_SHORT[s] || s.slice(0, 3);
   const manifest = window.EXNESS_MANIFEST || { usdinr: 92.52, symbols: {} };
   const datasets = {};
-  const chunkCache = { BTCUSD: {}, ETHUSD: {} };
-  const chunkPromises = { BTCUSD: {}, ETHUSD: {} };
+  const chunkCache = { BTCUSD: {}, ETHUSD: {}, EURUSD: {}, USDJPY: {} };
+  const chunkPromises = { BTCUSD: {}, ETHUSD: {}, EURUSD: {}, USDJPY: {} };
   const chunkResolvers = {};
-  const lastPickedMonth = { BTCUSD: -1, ETHUSD: -1 };
+  const lastPickedMonth = { BTCUSD: -1, ETHUSD: -1, EURUSD: -1, USDJPY: -1 };
 
   window.__EX_CHUNK = function(sym, ymKey, raw) {
     const bin = atob(raw.b64);
@@ -952,6 +957,7 @@
       maxLot: cfg.maxLot || 200,
       lotStep: cfg.lotStep || 0.01,
       leverage: cfg.leverage || 400,
+      quoteMode: cfg.quoteMode || 'USD',
       n: total,
       ts, o, h, l, c, spr, tfCache,
       targetStartIdx, targetEndIdx,
@@ -1043,13 +1049,13 @@
     tf: 900,
     mode: 'trade', // 'trade' | 'teach'
     autoSkip: false,
-    cursors: { BTCUSD: 0, ETHUSD: 0 },
-    cursorTs: { BTCUSD: 0, ETHUSD: 0 },
+    cursors: { BTCUSD: 0, ETHUSD: 0, EURUSD: 0, USDJPY: 0 },
+    cursorTs: { BTCUSD: 0, ETHUSD: 0, EURUSD: 0, USDJPY: 0 },
     balanceINR: INITIAL_INR,
     riskIdx: 1, // 1%
     rrIdx: 1,   // 1:2
     customLot: null,
-    hlines: { BTCUSD: [], ETHUSD: [] },
+    hlines: { BTCUSD: [], ETHUSD: [], EURUSD: [], USDJPY: [] },
     position: null, // { sym, side:'BUY'|'SELL', lot, entry, sl, tp, openTs, openIdx }
     history: [],    // [{ id, sym, side, lot, entry, exit, pnlINR, pnlUSD, openTs, closeTs, reason }]
     updatedAt: 0
@@ -1057,12 +1063,14 @@
 
   function normalizeState() {
     if (!manifest.symbols[state.sym]) state.sym = 'BTCUSD';
-    if (!state.hlines || typeof state.hlines !== 'object') state.hlines = { BTCUSD: [], ETHUSD: [] };
-    if (!state.cursors || typeof state.cursors !== 'object') state.cursors = { BTCUSD: 0, ETHUSD: 0 };
-    if (!state.cursorTs || typeof state.cursorTs !== 'object') state.cursorTs = { BTCUSD: 0, ETHUSD: 0 };
+    if (!state.hlines || typeof state.hlines !== 'object') state.hlines = {};
+    if (!state.cursors || typeof state.cursors !== 'object') state.cursors = {};
+    if (!state.cursorTs || typeof state.cursorTs !== 'object') state.cursorTs = {};
     if (!Array.isArray(state.history)) state.history = [];
-    for (const s of ['BTCUSD', 'ETHUSD']) {
+    for (const s of ALL_SYMS) {
       if (!Array.isArray(state.hlines[s])) state.hlines[s] = [];
+      if (typeof state.cursors[s] !== 'number') state.cursors[s] = 0;
+      if (typeof state.cursorTs[s] !== 'number') state.cursorTs[s] = 0;
     }
   }
 
@@ -1326,13 +1334,23 @@
     return { bid, ask: bid + spr, spr, ts: ds.ts[idx], idx };
   }
 
+  function usdPerPriceUnit(ds, refPrice) {
+    return ds.quoteMode === 'JPY' ? (ds.contractSize / Math.max(1, refPrice)) : ds.contractSize;
+  }
+
+  function maxLotByMargin(ds, equityUSD, refPrice) {
+    if (ds.quoteMode === 'JPY') return (equityUSD * ds.leverage * 0.95) / ds.contractSize;
+    return refPrice > 0 ? (equityUSD * ds.leverage * 0.95) / (refPrice * ds.contractSize) : 0;
+  }
+
   function getFloatingPnLUSD() {
     const p = state.position;
     if (!p) return 0;
     const ds = datasets[p.sym];
     const q = currentQuotes(p.sym);
+    const refPx = p.side === 'BUY' ? q.bid : q.ask;
     const diff = p.side === 'BUY' ? (q.bid - p.entry) : (p.entry - q.ask);
-    return diff * p.lot * ds.contractSize;
+    return diff * p.lot * usdPerPriceUnit(ds, refPx);
   }
 
   function getEquityINR() {
@@ -1346,7 +1364,8 @@
     const ds = datasets[state.sym];
     const q = currentQuotes(state.sym);
     const atr = computeATR(currentBars, 14);
-    const minSl = Math.max(q.spr * 3, q.bid * 0.0012);
+    const minFrac = ds.decimals >= 3 ? 0.0002 : 0.0012;
+    const minSl = Math.max(q.spr * 3, q.bid * minFrac);
     const slDist = Math.max(atr * 1.5, minSl);
     const rr = RR_STEPS[state.rrIdx];
     const tpDist = slDist * rr;
@@ -1354,10 +1373,11 @@
 
     const equityINR = Math.max(0, getEquityINR());
     const riskUSD = (equityINR * (riskPct / 100)) / ds.usdinr;
-    const rawLot = slDist > 0 ? riskUSD / (slDist * ds.contractSize) : ds.minLot;
+    const unitUSD = usdPerPriceUnit(ds, q.ask);
+    const rawLot = slDist > 0 ? riskUSD / (slDist * unitUSD) : ds.minLot;
 
     const equityUSD = equityINR / ds.usdinr;
-    const maxMarginLot = q.ask > 0 ? (equityUSD * ds.leverage * 0.95) / (q.ask * ds.contractSize) : 0;
+    const maxMarginLot = maxLotByMargin(ds, equityUSD, q.ask);
 
     let autoLot = Math.min(rawLot, maxMarginLot, ds.maxLot);
     autoLot = Math.floor(autoLot / ds.lotStep + 1e-9) * ds.lotStep;
@@ -1480,10 +1500,11 @@
     const riskINR = eqINR * (riskPct / 100);
     const riskUSD = riskINR / ds.usdinr;
     const eqUSD = eqINR / ds.usdinr;
-    const maxMarginLot = q.ask > 0 ? (eqUSD * ds.leverage * 0.95) / (q.ask * ds.contractSize) : 0;
+    const unitUSD = usdPerPriceUnit(ds, q.ask);
+    const maxMarginLot = maxLotByMargin(ds, eqUSD, q.ask);
 
     const calcLotForSl = (slDist) => {
-      let l = Math.min(riskUSD / (Math.max(slDist, q.spr * 2) * ds.contractSize), maxMarginLot, ds.maxLot);
+      let l = Math.min(riskUSD / (Math.max(slDist, q.spr * 2) * unitUSD), maxMarginLot, ds.maxLot);
       l = Math.floor(l / ds.lotStep + 1e-9) * ds.lotStep;
       if (l < ds.minLot && maxMarginLot >= ds.minLot) l = ds.minLot;
       return Math.max(0, Number(l.toFixed(2)));
@@ -1514,7 +1535,7 @@
       const lot = calcLotForSl(slDist);
       return {
         side, kind, why, sl, tp, slDist, tpDist, lot,
-        riskINR: Math.round(slDist * lot * ds.contractSize * ds.usdinr),
+        riskINR: Math.round(slDist * lot * usdPerPriceUnit(ds, entry) * ds.usdinr),
         rr: 1.6,
       };
     };
@@ -1658,8 +1679,9 @@
     if (p && p.sym === state.sym) {
       const slDist = p.sl ? Math.abs(p.entry - p.sl) : 0;
       const tpDist = p.tp ? Math.abs(p.tp - p.entry) : 0;
-      const riskVal = Math.round(slDist * p.lot * ds.contractSize * ds.usdinr);
-      const rewardVal = Math.round(tpDist * p.lot * ds.contractSize * ds.usdinr);
+      const uUSD = usdPerPriceUnit(ds, p.entry);
+      const riskVal = Math.round(slDist * p.lot * uUSD * ds.usdinr);
+      const rewardVal = Math.round(tpDist * p.lot * uUSD * ds.usdinr);
       const eq = Math.max(1, getEquityINR());
       const riskPctLive = (riskVal / eq) * 100;
 
@@ -1681,7 +1703,7 @@
     if (a.setup) {
       const s = a.setup;
       const entryPx = s.side === 'BUY' ? currentQuotes(state.sym).ask : currentQuotes(state.sym).bid;
-      const rewardINR = Math.round(s.tpDist * s.lot * ds.contractSize * ds.usdinr);
+      const rewardINR = Math.round(s.tpDist * s.lot * usdPerPriceUnit(ds, entryPx) * ds.usdinr);
       teachLines.push(series.createPriceLine({
         price: entryPx,
         color: '#a3a3a3',
@@ -1783,7 +1805,7 @@
     if (!p) return;
     const ds = datasets[p.sym];
     const diff = p.side === 'BUY' ? (exitPrice - p.entry) : (p.entry - exitPrice);
-    const pnlUSD = diff * p.lot * ds.contractSize;
+    const pnlUSD = diff * p.lot * usdPerPriceUnit(ds, exitPrice);
     const pnlINR = pnlUSD * ds.usdinr;
 
     state.balanceINR = Math.max(0, state.balanceINR + pnlINR);
@@ -1846,7 +1868,7 @@
         return true;
       }
       // Exness 0% stop-out check
-      const worstEq = state.balanceINR + (bl - p.entry) * p.lot * ds.contractSize * ds.usdinr;
+      const worstEq = state.balanceINR + (bl - p.entry) * p.lot * usdPerPriceUnit(ds, bl) * ds.usdinr;
       if (worstEq <= 0) {
         closeTrade(bl, ts, 'SO');
         return true;
@@ -1863,7 +1885,7 @@
         closeTrade(fill, ts, 'TP');
         return true;
       }
-      const worstEq = state.balanceINR + (p.entry - ah) * p.lot * ds.contractSize * ds.usdinr;
+      const worstEq = state.balanceINR + (p.entry - ah) * p.lot * usdPerPriceUnit(ds, ah) * ds.usdinr;
       if (worstEq <= 0) {
         closeTrade(ah, ts, 'SO');
         return true;
@@ -2113,7 +2135,7 @@
   function levelPnlINR(p, price) {
     const ds = datasets[p.sym];
     const diff = p.side === 'BUY' ? (price - p.entry) : (p.entry - price);
-    return diff * p.lot * ds.contractSize * ds.usdinr;
+    return diff * p.lot * usdPerPriceUnit(ds, price) * ds.usdinr;
   }
 
   function renderPositionLines() {
@@ -2238,7 +2260,7 @@
       if (mobEntry) mobEntry.style.display = 'none';
       if (mobPos) mobPos.style.display = 'flex';
       const pnlINR = getFloatingPnLUSD() * datasets[p.sym].usdinr;
-      const symTag = p.sym === state.sym ? '' : `${p.sym.slice(0, 3)} `;
+      const symTag = p.sym === state.sym ? '' : `${symShort(p.sym)} `;
       const infoEl = document.getElementById('m-pos-info');
       const pnlColor = pnlINR > 0 ? '#4bb578' : pnlINR < 0 ? '#d15252' : '#f0f0f0';
       infoEl.textContent = `${symTag}${p.side} ${fmtSignedINR(pnlINR)}`;
@@ -2313,7 +2335,7 @@
     listEl.innerHTML = state.history.map(t => `
       <div class="hist-row ${t.pnlINR > 0 ? 'win' : 'loss'}">
         <span>${fmtTs(t.closeTs)}</span>
-        <span>${t.sym.slice(0, 3)}</span>
+        <span>${symShort(t.sym)}</span>
         <span>${t.side === 'BUY' ? '▲' : '▼'}</span>
         <span>${t.lot.toFixed(2)}</span>
         <span>${t.entry} → ${t.exit}</span>
@@ -2345,6 +2367,8 @@
   function renderAll(resetView = false) {
     const ds = datasets[state.sym];
     if (!ds) return;
+    const minMove = Number((1 / Math.pow(10, ds.decimals)).toFixed(ds.decimals));
+    series.applyOptions({ priceFormat: { type: 'price', precision: ds.decimals, minMove } });
     currentBars = getBarsUpTo(ds, state.tf, state.cursors[state.sym]);
     series.setData(currentBars);
     renderHlines();
@@ -2784,10 +2808,10 @@
     clearKbMode();
     state.balanceINR = INITIAL_INR;
     state.customLot = null;
-    state.hlines = { BTCUSD: [], ETHUSD: [] };
+    state.hlines = { BTCUSD: [], ETHUSD: [], EURUSD: [], USDJPY: [] };
     state.position = null;
     state.history = [];
-    state.cursorTs = { BTCUSD: 0, ETHUSD: 0 };
+    state.cursorTs = { BTCUSD: 0, ETHUSD: 0, EURUSD: 0, USDJPY: 0 };
     pickMode = null;
     document.getElementById('pick-hint').style.display = 'none';
     await pickTrueRandomActiveSpot(state.sym);
