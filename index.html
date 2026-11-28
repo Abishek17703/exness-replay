@@ -304,6 +304,28 @@
   .t-dim { color: #525252; }
   .mode-btn { font-size: 11px; letter-spacing: 0.06em; padding: 4px 6px; }
 
+  /* Frameless on-chart plain-English Teach comment (hidden in TRADE mode) */
+  #teach-note {
+    position: absolute;
+    top: 10px;
+    left: 14px;
+    max-width: min(340px, calc(100% - 95px));
+    pointer-events: none;
+    z-index: 7;
+    display: none;
+    flex-direction: column;
+    gap: 3px;
+    font-size: 11px;
+    line-height: 1.4;
+    color: #8a8a8a;
+    text-shadow: 0 1px 6px #000000, 0 0 12px #000000;
+  }
+  #teach-note.open { display: flex; }
+  #teach-note .tn-title { color: #e5e5e5; font-weight: 600; font-size: 11px; }
+  #teach-note .tn-buy { color: #42c27a; font-weight: 600; }
+  #teach-note .tn-sell { color: #e05a5a; font-weight: 600; }
+  #teach-note .tn-sub { color: #6e6e6e; font-size: 10px; }
+
   /* Exness-style Mobile Bottom Dock (hidden on desktop) */
   #mob-dock { display: none; }
 
@@ -612,6 +634,7 @@
 
 <div id="chart-wrap">
   <div id="chart"></div>
+  <div id="teach-note"></div>
   <div id="hline-controls"></div>
 </div>
 
@@ -1447,16 +1470,90 @@
     return { trend, res, sup, isPD: Boolean(pd), atr, setup, cue, riskINR: Math.round(riskINR), riskPct };
   }
 
+  function buildTeachMarkers(a) {
+    if (state.mode !== 'teach' || !a || !currentBars || currentBars.length < 12) return [];
+    const bars = currentBars;
+    const n = bars.length;
+    const look = Math.min(n, 75);
+    const start = n - look;
+    const markers = [];
+
+    // 1. Mark last 2 clean tops and bottoms on the candles so structure is visual
+    const tops = [], bots = [];
+    for (let i = start + 3; i <= n - 4; i++) {
+      let isH = true, isL = true;
+      for (let k = 1; k <= 3; k++) {
+        if (bars[i].high <= bars[i - k].high || bars[i].high < bars[i + k].high) isH = false;
+        if (bars[i].low >= bars[i - k].low || bars[i].low > bars[i + k].low) isL = false;
+      }
+      if (isH) tops.push(i);
+      if (isL) bots.push(i);
+    }
+    for (const idx of tops.slice(-2)) {
+      markers.push({ time: bars[idx].time, position: 'aboveBar', color: '#636363', shape: 'circle', text: 'top' });
+    }
+    for (const idx of bots.slice(-2)) {
+      markers.push({ time: bars[idx].time, position: 'belowBar', color: '#636363', shape: 'circle', text: 'bottom' });
+    }
+
+    // 2. Mark recent wick fakeouts & past clean breakout entries against HIGH / LOW (strictly past visible bars)
+    if (a.res != null && a.sup != null) {
+      let fakeCount = 0;
+      const scanStart = Math.max(start + 1, n - 40);
+      for (let i = scanStart; i < n; i++) {
+        const b = bars[i], pb = bars[i - 1];
+        const rng = Math.max(1e-6, b.high - b.low);
+        const strong = Math.abs(b.close - b.open) / rng >= 0.38;
+
+        // Clean breakout/breakdown candle (exact entry spot!)
+        if (b.close > a.res && pb.close <= a.res && strong) {
+          markers.push({
+            time: b.time,
+            position: 'belowBar',
+            color: '#42c27a',
+            shape: 'arrowUp',
+            text: i === n - 1 ? 'BUY HERE' : 'buy',
+          });
+        } else if (b.close < a.sup && pb.close >= a.sup && strong) {
+          markers.push({
+            time: b.time,
+            position: 'aboveBar',
+            color: '#e05a5a',
+            shape: 'arrowDown',
+            text: i === n - 1 ? 'SELL HERE' : 'sell',
+          });
+        } else if (fakeCount < 2) {
+          // Wick poked outside HIGH/LOW but closed back inside = fakeout trap!
+          if (b.high > a.res && b.close <= a.res) {
+            markers.push({ time: b.time, position: 'aboveBar', color: '#525252', shape: 'circle', text: 'fakeout' });
+            fakeCount++;
+          } else if (b.low < a.sup && b.close >= a.sup) {
+            markers.push({ time: b.time, position: 'belowBar', color: '#525252', shape: 'circle', text: 'fakeout' });
+            fakeCount++;
+          }
+        }
+      }
+    }
+
+    // Deduplicate by timestamp (keep highest-priority marker per candle) and sort ascending
+    const byTime = new Map();
+    for (const m of markers) byTime.set(m.time, m);
+    return Array.from(byTime.values()).sort((x, y) => x.time - y.time);
+  }
+
   function renderTeachOverlay() {
     clearTeachLines();
     const bar = document.getElementById('teach-bar');
+    const noteEl = document.getElementById('teach-note');
     document.querySelectorAll('.mode-btn').forEach(b => {
       b.classList.toggle('active', b.dataset.mode === state.mode);
     });
     if (state.mode !== 'teach') {
       bar.classList.remove('open');
       bar.innerHTML = '';
+      if (noteEl) { noteEl.classList.remove('open'); noteEl.innerHTML = ''; }
       lastAnalysis = null;
+      series.setMarkers([]);
       return;
     }
 
@@ -1465,33 +1562,39 @@
     lastAnalysis = a;
     if (!a) {
       bar.innerHTML = `<span class="t-dim">loading…</span>`;
+      if (noteEl) { noteEl.classList.remove('open'); noteEl.innerHTML = ''; }
+      series.setMarkers([]);
       return;
     }
 
     const ds = datasets[state.sym];
     const p = state.position;
+    const cur = currentBars[currentBars.length - 1];
 
-    // Simple HIGH / LOW lines (yesterday's high and low)
+    // Simple HIGH / LOW lines with plain comments right on the chart
     if (a.res != null) {
       teachLines.push(series.createPriceLine({
         price: a.res,
-        color: '#4a4a4a',
+        color: '#525252',
         lineWidth: 1,
         lineStyle: LightweightCharts.LineStyle.Dotted,
         axisLabelVisible: true,
-        title: 'HIGH',
+        title: 'HIGH (buy above)',
       }));
     }
     if (a.sup != null) {
       teachLines.push(series.createPriceLine({
         price: a.sup,
-        color: '#4a4a4a',
+        color: '#525252',
         lineWidth: 1,
         lineStyle: LightweightCharts.LineStyle.Dotted,
         axisLabelVisible: true,
-        title: 'LOW',
+        title: 'LOW (sell below)',
       }));
     }
+
+    // Plot on-chart Teach markings (tops, bottoms, fakeouts, exact BUY HERE / SELL HERE arrows)
+    series.setMarkers(buildTeachMarkers(a));
 
     // Active position — ultra-simple plain English feedback
     if (p && p.sym === state.sym) {
@@ -1503,38 +1606,71 @@
       const riskPctLive = (riskVal / eq) * 100;
 
       let msg = `<span class="t-bright">good setup</span> · risk ₹${riskVal} to make ₹${rewardVal}`;
-      if (slDist < a.atr * 0.9) msg = `<span class="t-warn">SL too close</span> · drag SL wider`;
-      else if (riskPctLive > 2.0) msg = `<span class="t-warn">risk too high (₹${riskVal})</span> · use smaller lot`;
-      else if (rewardVal < riskVal * 1.2) msg = `<span class="t-warn">target too small</span> · drag TP farther`;
+      let sub = `let it hit red SL or green TP — drag lines to adjust`;
+      if (slDist < a.atr * 0.9) { msg = `<span class="t-warn">SL too close</span> · drag SL wider`; sub = `normal candle wicks can knock you out early`; }
+      else if (riskPctLive > 2.0) { msg = `<span class="t-warn">risk too high (₹${riskVal})</span> · use smaller lot`; sub = `keep risk near 1% of your balance`; }
+      else if (rewardVal < riskVal * 1.2) { msg = `<span class="t-warn">target too small</span> · drag TP farther`; sub = `aim to make more than you risk`; }
 
       bar.innerHTML = `<span>${msg}</span>`;
+      if (noteEl) {
+        noteEl.classList.add('open');
+        noteEl.innerHTML = `<span class="tn-title">${p.side} active · risk ₹${riskVal} → gain ₹${rewardVal}</span><span class="tn-sub">${sub}</span>`;
+      }
       return;
     }
 
-    // No open trade — ultra-simple plain cue
+    // No open trade — exact entry lines + plain-English on-chart explanation
     if (a.setup) {
       const s = a.setup;
+      const entryPx = s.side === 'BUY' ? currentQuotes(state.sym).ask : currentQuotes(state.sym).bid;
       const rewardINR = Math.round(s.tpDist * s.lot * ds.contractSize * ds.usdinr);
       teachLines.push(series.createPriceLine({
-        price: s.sl,
-        color: '#7a3333',
+        price: entryPx,
+        color: '#a3a3a3',
         lineWidth: 1,
         lineStyle: LightweightCharts.LineStyle.Dotted,
         axisLabelVisible: true,
-        title: 'SL',
+        title: `ENTER ${s.side}`,
+      }));
+      teachLines.push(series.createPriceLine({
+        price: s.sl,
+        color: '#8f3939',
+        lineWidth: 1,
+        lineStyle: LightweightCharts.LineStyle.Dotted,
+        axisLabelVisible: true,
+        title: `SL (-₹${s.riskINR})`,
       }));
       teachLines.push(series.createPriceLine({
         price: s.tp,
-        color: '#337a52',
+        color: '#398f5e',
         lineWidth: 1,
         lineStyle: LightweightCharts.LineStyle.Dotted,
         axisLabelVisible: true,
-        title: 'TP',
+        title: `TP (+₹${rewardINR})`,
       }));
       const cls = s.side === 'BUY' ? 't-setup-buy' : 't-setup-sell';
+      const tnCls = s.side === 'BUY' ? 'tn-buy' : 'tn-sell';
       bar.innerHTML = `<span class="${cls}">${s.side} NOW</span><span>lot <b class="t-bright">${s.lot.toFixed(2)}</b> · risk ₹${s.riskINR} to make ₹${rewardINR}</span>`;
+      if (noteEl) {
+        noteEl.classList.add('open');
+        const why = s.side === 'BUY' ? 'strong candle closed above HIGH' : 'strong candle closed below LOW';
+        noteEl.innerHTML = `<span class="${tnCls}">${s.side} HERE · lot ${s.lot.toFixed(2)}</span><span class="tn-sub">${why} — SL at red line, TP at green line</span>`;
+      }
     } else {
       bar.innerHTML = `<span class="t-dim">WAIT</span><span>${a.cue}</span>`;
+      if (noteEl) {
+        noteEl.classList.add('open');
+        const isFakeout = a.res != null && a.sup != null && ((cur.high > a.res && cur.close <= a.res) || (cur.low < a.sup && cur.close >= a.sup));
+        if (isFakeout) {
+          noteEl.innerHTML = `<span class="tn-title">fakeout — stay out</span><span class="tn-sub">wick poked outside but candle closed back inside</span>`;
+        } else if (a.res != null && cur.close > a.res) {
+          noteEl.innerHTML = `<span class="tn-title">already above HIGH</span><span class="tn-sub">don't chase late — press skip for a fresh chart</span>`;
+        } else if (a.sup != null && cur.close < a.sup) {
+          noteEl.innerHTML = `<span class="tn-title">already below LOW</span><span class="tn-sub">don't chase late — press skip for a fresh chart</span>`;
+        } else {
+          noteEl.innerHTML = `<span class="tn-title">wait inside range</span><span class="tn-sub">enter only when a full candle closes outside HIGH or LOW</span>`;
+        }
+      }
     }
   }
 
@@ -1961,8 +2097,10 @@
   }
 
   function renderMarkers() {
-    // Clean naked charts — zero trade arrows/markings after trades are taken
-    series.setMarkers([]);
+    // TRADE mode: 100% pure naked candles (zero markings); TEACH mode sets its own visual markers
+    if (state.mode !== 'teach') {
+      series.setMarkers([]);
+    }
   }
 
   // 9. Formatting & HUD Updates (IST +05:30)
