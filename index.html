@@ -622,6 +622,7 @@
     <span class="metric-dim" id="m-spread">--</span>
     <div class="sep"></div>
     <button id="btn-clear-lines" title="Clear all drawings (C)" disabled>clear</button>
+    <button id="btn-autoskip" title="Auto-skip to next chart after trade">auto</button>
   </div>
 
   <div class="kb-legend">
@@ -672,6 +673,7 @@
     <div class="mob-meta-right">
       <button id="m-btn-line" title="Tap chart & drag to place line" aria-label="Place horizontal line"><svg width="16" height="12" viewBox="0 0 16 12" fill="none" stroke="currentColor" stroke-width="1.4" style="vertical-align:middle;"><line x1="1" y1="6" x2="11" y2="6"/><line x1="13" y1="3" x2="13" y2="9"/><line x1="10" y1="6" x2="16" y2="6"/></svg></button>
       <button id="m-btn-clear" title="Clear lines" disabled>clr</button>
+      <button id="m-btn-autoskip" title="Auto-skip after trade">auto</button>
       <button id="m-btn-risk">1%</button>
       <button id="m-btn-rr">1:2</button>
     </div>
@@ -980,6 +982,7 @@
     sym: 'BTCUSD',
     tf: 900,
     mode: 'trade', // 'trade' | 'teach'
+    autoSkip: false,
     cursors: { BTCUSD: 0, ETHUSD: 0 },
     cursorTs: { BTCUSD: 0, ETHUSD: 0 },
     balanceINR: INITIAL_INR,
@@ -1608,10 +1611,10 @@
     });
     state.position = null;
     pickMode = null;
-    state.hlines[p.sym] = [];
+    if (state.autoSkip) state.hlines[p.sym] = [];
     saveState();
 
-    // Auto-jump to next true-random active-hour position after trade completes
+    // Show brief result banner; only auto-jump if autoSkip toggle is ON
     if (reason !== 'JMP') {
       stopPlay();
       cancelAutoJump();
@@ -1623,12 +1626,12 @@
       hint.textContent = `${pnlINR >= 0 ? 'WON' : 'LOST'} ${fmtSignedINR(pnlINR)}${note}`;
       hint.style.color = pnlINR > 0 ? '#42c27a' : pnlINR < 0 ? '#e05a5a' : '#737373';
       hint.style.display = 'block';
-      const delay = state.mode === 'teach' ? 1700 : 950;
+      const delay = state.mode === 'teach' ? 1700 : 1100;
       autoJumpTimer = setTimeout(() => {
         autoJumpTimer = null;
         hint.style.color = '#737373';
         hint.style.display = 'none';
-        jumpRandomDate(true);
+        if (state.autoSkip) jumpRandomDate(true);
       }, delay);
     }
   }
@@ -2083,6 +2086,10 @@
     const mTp = document.getElementById('m-btn-tp');
     if (mSl) mSl.classList.toggle('active', pickMode === 'SL');
     if (mTp) mTp.classList.toggle('active', pickMode === 'TP');
+    const bAuto = document.getElementById('btn-autoskip');
+    const mAuto = document.getElementById('m-btn-autoskip');
+    if (bAuto) bAuto.classList.toggle('active', Boolean(state.autoSkip));
+    if (mAuto) mAuto.classList.toggle('active', Boolean(state.autoSkip));
   }
 
   function renderHistory() {
@@ -2484,6 +2491,15 @@
     saveState();
     renderHlines();
   });
+  const toggleAutoSkip = (e) => {
+    if (e && e.currentTarget) e.currentTarget.blur();
+    state.autoSkip = !state.autoSkip;
+    if (!state.autoSkip) cancelAutoJump();
+    saveState();
+    renderHUD();
+  };
+  document.getElementById('btn-autoskip').addEventListener('click', toggleAutoSkip);
+  document.getElementById('m-btn-autoskip').addEventListener('click', toggleAutoSkip);
 
   document.getElementById('btn-risk').addEventListener('click', () => {
     state.riskIdx = (state.riskIdx + 1) % RISK_STEPS.length;
