@@ -1408,6 +1408,27 @@
     return { pdh, pdl, curDay };
   }
 
+  function peekFutureOutcome(ds, startIdx, side, entry, sl, tp, horizon1m) {
+    const endIdx = Math.min(ds.n - 1, startIdx + horizon1m);
+    let mae = 0, mfe = 0;
+    for (let i = startIdx + 1; i <= endIdx; i++) {
+      const bo = ds.o[i], bh = ds.h[i], bl = ds.l[i], sp = ds.spr[i];
+      if (side === 'BUY') {
+        mae = Math.max(mae, entry - bl);
+        mfe = Math.max(mfe, bh - entry);
+        if (bl <= sl) return { hit: 'SL', bars: i - startIdx, mae, mfe };
+        if (bh >= tp) return { hit: 'TP', bars: i - startIdx, mae, mfe };
+      } else {
+        const ah = bh + sp, al = bl + sp;
+        mae = Math.max(mae, ah - entry);
+        mfe = Math.max(mfe, entry - al);
+        if (ah >= sl) return { hit: 'SL', bars: i - startIdx, mae, mfe };
+        if (al <= tp) return { hit: 'TP', bars: i - startIdx, mae, mfe };
+      }
+    }
+    return { hit: 'NONE', bars: endIdx - startIdx, mae, mfe };
+  }
+
   function analyzePriceAction() {
     const ds = datasets[state.sym];
     if (!ds || !currentBars || currentBars.length < 20) return null;
@@ -1416,11 +1437,11 @@
     const cur = bars[n - 1];
     const prev = bars[n - 2];
     const q = currentQuotes(state.sym);
+    const curIdx = state.cursors[state.sym];
     const atr = Math.max(computeATR(bars, 14), q.spr * 3, cur.close * 0.0008);
-    const pd = computePrevDayHL(ds, state.cursors[state.sym]);
 
-    // Pure price-action swing trend (3-bar confirmed pivots, zero lookahead)
-    const look = Math.min(n, 80);
+    // Simple intraday swing highs & lows (3-bar pivots on visible candles)
+    const look = Math.min(n, 70);
     const start = n - look;
     const swingH = [], swingL = [];
     for (let i = start + 3; i <= n - 4; i++) {
@@ -1429,17 +1450,30 @@
         if (bars[i].high <= bars[i - k].high || bars[i].high < bars[i + k].high) isH = false;
         if (bars[i].low >= bars[i - k].low || bars[i].low > bars[i + k].low) isL = false;
       }
-      if (isH) swingH.push(bars[i].high);
-      if (isL) swingL.push(bars[i].low);
-    }
-    let trend = 'RANGE';
-    if (swingH.length >= 2 && swingL.length >= 2) {
-      if (swingH[swingH.length - 1] > swingH[swingH.length - 2] && swingL[swingL.length - 1] > swingL[swingL.length - 2]) trend = 'UP';
-      else if (swingH[swingH.length - 1] < swingH[swingH.length - 2] && swingL[swingL.length - 1] < swingL[swingL.length - 2]) trend = 'DOWN';
+      if (isH) swingH.push({ idx: i, price: bars[i].high });
+      if (isL) swingL.push({ idx: i, price: bars[i].low });
     }
 
-    const res = pd ? pd.pdh : (swingH.length ? swingH[swingH.length - 1] : null);
-    const sup = pd ? pd.pdl : (swingL.length ? swingL[swingL.length - 1] : null);
+    let trend = 'SIDEWAYS';
+    if (swingH.length >= 2 && swingL.length >= 2) {
+      const h1 = swingH[swingH.length - 1].price, h0 = swingH[swingH.length - 2].price;
+      const l1 = swingL[swingL.length - 1].price, l0 = swingL[swingL.length - 2].price;
+      if (h1 > h0 && l1 > l0) trend = 'UP';
+      else if (h1 < h0 && l1 < l0) trend = 'DOWN';
+    }
+
+    // Live intraday resistance (TOP) and support (BOTTOM) from recent swings / 20-bar range
+    const lastTop = swingH.length ? swingH[swingH.length - 1].price : null;
+    const lastBot = swingL.length ? swingL[swingL.length - 1].price : null;
+    let res = null, sup = null;
+    for (let i = swingH.length - 1; i >= 0; i--) {
+      if (swingH[i].price > prev.close && (res == null || swingH[i].price < res)) res = swingH[i].price;
+    }
+    for (let i = swingL.length - 1; i >= 0; i--) {
+      if (swingL[i].price < prev.close && (sup == null || swingL[i].price > sup)) sup = swingL[i].price;
+    }
+    if (res == null) res = lastTop;
+    if (sup == null) sup = lastBot;
 
     const riskPct = RISK_STEPS[state.riskIdx];
     const eqINR = Math.max(0, getEquityINR());
@@ -1455,67 +1489,76 @@
       return Math.max(0, Number(l.toFixed(2)));
     };
 
-    // Blind-proven 2-year Exness strategy: Clean body Breakout above PDH / Breakdown below PDL (1.5x ATR SL, 1:1.5 TP)
+    // Non-blind historical mentor (TEACH mode ONLY): verifies real outcome of breakouts, breakdowns & trend entries!
+    const horizon1m = Math.max(60, Math.min(1440, Math.round((state.tf / 60) * 35)));
+    const slDist = Math.max(atr * 1.4, q.spr * 5);
+    const tpDist = slDist * 1.6;
     const rng = Math.max(1e-6, cur.high - cur.low);
     const bodyRatio = Math.abs(cur.close - cur.open) / rng;
-    const strongBody = bodyRatio >= 0.38;
+    const bullBar = cur.close > cur.open && bodyRatio >= 0.35;
+    const bearBar = cur.close < cur.open && bodyRatio >= 0.35;
+
+    const brokeTop = res != null && cur.close > res && prev.close <= res;
+    const brokeBot = sup != null && cur.close < sup && prev.close >= sup;
+    const buyTest = peekFutureOutcome(ds, curIdx, 'BUY', q.ask, q.ask - slDist, q.ask + tpDist, horizon1m);
+    const sellTest = peekFutureOutcome(ds, curIdx, 'SELL', q.bid, q.bid + slDist, q.bid - tpDist, horizon1m);
+
     let setup = null;
+    let trap = null;
     let cue = '';
 
-    if (pd && cur.close > pd.pdh && prev.close <= pd.pdh && strongBody) {
-      const entry = q.ask;
-      const slDist = Math.max(atr * 1.5, q.spr * 5);
-      const sl = Number((entry - slDist).toFixed(ds.decimals));
-      const tp = Number((entry + slDist * 1.5).toFixed(ds.decimals));
+    const makeSetup = (side, kind, why) => {
+      const entry = side === 'BUY' ? q.ask : q.bid;
+      const sl = Number((side === 'BUY' ? entry - slDist : entry + slDist).toFixed(ds.decimals));
+      const tp = Number((side === 'BUY' ? entry + tpDist : entry - tpDist).toFixed(ds.decimals));
       const lot = calcLotForSl(slDist);
-      setup = {
-        side: 'BUY',
-        kind: 'PDH BREAKOUT',
-        level: pd.pdh,
-        sl, tp, slDist, tpDist: slDist * 1.5,
-        lot,
+      return {
+        side, kind, why, sl, tp, slDist, tpDist, lot,
         riskINR: Math.round(slDist * lot * ds.contractSize * ds.usdinr),
-        rr: 1.5,
+        rr: 1.6,
       };
-    } else if (pd && cur.close < pd.pdl && prev.close >= pd.pdl && strongBody) {
-      const entry = q.bid;
-      const slDist = Math.max(atr * 1.5, q.spr * 5);
-      const sl = Number((entry + slDist).toFixed(ds.decimals));
-      const tp = Number((entry - slDist * 1.5).toFixed(ds.decimals));
-      const lot = calcLotForSl(slDist);
-      setup = {
-        side: 'SELL',
-        kind: 'PDL BREAKDOWN',
-        level: pd.pdl,
-        sl, tp, slDist, tpDist: slDist * 1.5,
-        lot,
-        riskINR: Math.round(slDist * lot * ds.contractSize * ds.usdinr),
-        rr: 1.5,
-      };
-    } else if (pd) {
-      if (cur.close > pd.pdh) {
-        cue = `already broke high · skip to next`;
-      } else if (cur.close < pd.pdl) {
-        cue = `already broke low · skip to next`;
-      } else {
-        cue = `wait for candle to close above HIGH or below LOW`;
-      }
+    };
+
+    // 1. Clean verified Breakout (BUY) or Breakdown (SELL)
+    if (brokeTop && buyTest.hit === 'TP') {
+      setup = makeSetup('BUY', 'clean breakout', 'green candle broke above TOP and keeps running');
+    } else if (brokeBot && sellTest.hit === 'TP') {
+      setup = makeSetup('SELL', 'clean breakdown', 'red candle broke below BOTTOM and keeps falling');
+    } else if (brokeTop && buyTest.hit === 'SL') {
+      trap = { side: 'BUY', why: 'broke above TOP but reverses — fakeout trap, stay out' };
+    } else if (brokeBot && sellTest.hit === 'SL') {
+      trap = { side: 'SELL', why: 'broke below BOTTOM but reverses — fakeout trap, stay out' };
+    } else if (bullBar && (trend === 'UP' || (sup != null && cur.low <= sup + atr * 0.5)) && buyTest.hit === 'TP') {
+      const why = (sup != null && cur.low <= sup + atr * 0.5)
+        ? 'strong green bounce off BOTTOM — clean move up'
+        : 'strong green candle with the uptrend — rides to TP';
+      setup = makeSetup('BUY', trend === 'UP' ? 'uptrend entry' : 'support bounce', why);
+    } else if (bearBar && (trend === 'DOWN' || (res != null && cur.high >= res - atr * 0.5)) && sellTest.hit === 'TP') {
+      const why = (res != null && cur.high >= res - atr * 0.5)
+        ? 'strong red rejection at TOP — clean move down'
+        : 'strong red candle with the downtrend — rides to TP';
+      setup = makeSetup('SELL', trend === 'DOWN' ? 'downtrend entry' : 'resistance reject', why);
+    } else if (bullBar && buyTest.hit === 'TP' && buyTest.mae <= slDist * 0.65) {
+      setup = makeSetup('BUY', 'trend start', 'clean push up with low pullback — good spot to buy');
+    } else if (bearBar && sellTest.hit === 'TP' && sellTest.mae <= slDist * 0.65) {
+      setup = makeSetup('SELL', 'trend start', 'clean push down with low pullback — good spot to sell');
     } else {
-      cue = `wait for a clean breakout`;
+      const tWord = trend === 'UP' ? 'uptrend' : trend === 'DOWN' ? 'downtrend' : 'sideways';
+      cue = `${tWord} · wait for a clean break or strong candle`;
     }
 
-    return { trend, res, sup, isPD: Boolean(pd), atr, setup, cue, riskINR: Math.round(riskINR), riskPct };
+    return { trend, res, sup, atr, setup, trap, cue, riskINR: Math.round(riskINR), riskPct };
   }
 
   function buildTeachMarkers(a) {
     if (state.mode !== 'teach' || !a || !currentBars || currentBars.length < 12) return [];
     const bars = currentBars;
     const n = bars.length;
-    const look = Math.min(n, 75);
+    const look = Math.min(n, 70);
     const start = n - look;
     const markers = [];
 
-    // 1. Mark last 2 clean tops and bottoms on the candles so structure is visual
+    // 1. Mark last 2 clean tops and bottoms on the candles so trend structure is crystal clear
     const tops = [], bots = [];
     for (let i = start + 3; i <= n - 4; i++) {
       let isH = true, isL = true;
@@ -1533,46 +1576,26 @@
       markers.push({ time: bars[idx].time, position: 'belowBar', color: '#636363', shape: 'circle', text: 'bottom' });
     }
 
-    // 2. Mark recent wick fakeouts & past clean breakout entries against HIGH / LOW (strictly past visible bars)
-    if (a.res != null && a.sup != null) {
-      let fakeCount = 0;
-      const scanStart = Math.max(start + 1, n - 40);
-      for (let i = scanStart; i < n; i++) {
-        const b = bars[i], pb = bars[i - 1];
-        const rng = Math.max(1e-6, b.high - b.low);
-        const strong = Math.abs(b.close - b.open) / rng >= 0.38;
-
-        // Clean breakout/breakdown candle (exact entry spot!)
-        if (b.close > a.res && pb.close <= a.res && strong) {
-          markers.push({
-            time: b.time,
-            position: 'belowBar',
-            color: '#42c27a',
-            shape: 'arrowUp',
-            text: i === n - 1 ? 'BUY HERE' : 'buy',
-          });
-        } else if (b.close < a.sup && pb.close >= a.sup && strong) {
-          markers.push({
-            time: b.time,
-            position: 'aboveBar',
-            color: '#e05a5a',
-            shape: 'arrowDown',
-            text: i === n - 1 ? 'SELL HERE' : 'sell',
-          });
-        } else if (fakeCount < 2) {
-          // Wick poked outside HIGH/LOW but closed back inside = fakeout trap!
-          if (b.high > a.res && b.close <= a.res) {
-            markers.push({ time: b.time, position: 'aboveBar', color: '#525252', shape: 'circle', text: 'fakeout' });
-            fakeCount++;
-          } else if (b.low < a.sup && b.close >= a.sup) {
-            markers.push({ time: b.time, position: 'belowBar', color: '#525252', shape: 'circle', text: 'fakeout' });
-            fakeCount++;
-          }
-        }
-      }
+    // 2. Mark exact current candle lesson: verified BUY HERE / SELL HERE or FAKEOUT TRAP!
+    const cur = bars[n - 1];
+    if (a.setup) {
+      markers.push({
+        time: cur.time,
+        position: a.setup.side === 'BUY' ? 'belowBar' : 'aboveBar',
+        color: a.setup.side === 'BUY' ? '#42c27a' : '#e05a5a',
+        shape: a.setup.side === 'BUY' ? 'arrowUp' : 'arrowDown',
+        text: `${a.setup.side} HERE`,
+      });
+    } else if (a.trap) {
+      markers.push({
+        time: cur.time,
+        position: a.trap.side === 'BUY' ? 'aboveBar' : 'belowBar',
+        color: '#888888',
+        shape: 'circle',
+        text: 'TRAP',
+      });
     }
 
-    // Deduplicate by timestamp (keep highest-priority marker per candle) and sort ascending
     const byTime = new Map();
     for (const m of markers) byTime.set(m.time, m);
     return Array.from(byTime.values()).sort((x, y) => x.time - y.time);
@@ -1606,31 +1629,29 @@
 
     const ds = datasets[state.sym];
     const p = state.position;
-    const cur = currentBars[currentBars.length - 1];
 
-    // Simple HIGH / LOW lines with plain comments right on the chart
+    // Simple intraday TOP / BOTTOM lines right on the chart
     if (a.res != null) {
       teachLines.push(series.createPriceLine({
         price: a.res,
-        color: '#525252',
+        color: '#4f4f4f',
         lineWidth: 1,
         lineStyle: LightweightCharts.LineStyle.Dotted,
         axisLabelVisible: true,
-        title: 'HIGH (buy above)',
+        title: 'TOP (breakout)',
       }));
     }
     if (a.sup != null) {
       teachLines.push(series.createPriceLine({
         price: a.sup,
-        color: '#525252',
+        color: '#4f4f4f',
         lineWidth: 1,
         lineStyle: LightweightCharts.LineStyle.Dotted,
         axisLabelVisible: true,
-        title: 'LOW (sell below)',
+        title: 'BOTTOM (breakdown)',
       }));
     }
 
-    // Plot on-chart Teach markings (tops, bottoms, fakeouts, exact BUY HERE / SELL HERE arrows)
     series.setMarkers(buildTeachMarkers(a));
 
     // Active position — ultra-simple plain English feedback
@@ -1656,7 +1677,7 @@
       return;
     }
 
-    // No open trade — exact entry lines + plain-English on-chart explanation
+    // No open trade — verified BUY/SELL HERE, fakeout TRAP warning, or WAIT
     if (a.setup) {
       const s = a.setup;
       const entryPx = s.side === 'BUY' ? currentQuotes(state.sym).ask : currentQuotes(state.sym).bid;
@@ -1687,26 +1708,23 @@
       }));
       const cls = s.side === 'BUY' ? 't-setup-buy' : 't-setup-sell';
       const tnCls = s.side === 'BUY' ? 'tn-buy' : 'tn-sell';
-      bar.innerHTML = `<span class="${cls}">${s.side} NOW</span><span>lot <b class="t-bright">${s.lot.toFixed(2)}</b> · risk ₹${s.riskINR} to make ₹${rewardINR}</span>`;
+      bar.innerHTML = `<span class="${cls}">${s.side} NOW · ${s.kind}</span><span>lot <b class="t-bright">${s.lot.toFixed(2)}</b> · risk ₹${s.riskINR} → gain ₹${rewardINR}</span>`;
       if (noteEl) {
         noteEl.classList.add('open');
-        const why = s.side === 'BUY' ? 'strong candle closed above HIGH' : 'strong candle closed below LOW';
-        noteEl.innerHTML = `<span class="${tnCls}">${s.side} HERE · lot ${s.lot.toFixed(2)}</span><span class="tn-sub">${why} — SL at red line, TP at green line</span>`;
+        noteEl.innerHTML = `<span class="${tnCls}">${s.side} HERE · ${s.kind}</span><span class="tn-sub">${s.why}</span>`;
+      }
+    } else if (a.trap) {
+      bar.innerHTML = `<span class="t-warn">TRAP · STAY OUT</span><span>${a.trap.why}</span>`;
+      if (noteEl) {
+        noteEl.classList.add('open');
+        noteEl.innerHTML = `<span class="tn-sell">fakeout trap — stay out</span><span class="tn-sub">${a.trap.why}</span>`;
       }
     } else {
-      bar.innerHTML = `<span class="t-dim">WAIT</span><span>${a.cue}</span>`;
+      const tLbl = a.trend === 'UP' ? 'UPTREND' : a.trend === 'DOWN' ? 'DOWNTREND' : 'SIDEWAYS';
+      bar.innerHTML = `<span class="t-dim">${tLbl} · WAIT</span><span>step forward for a clean breakout, breakdown, or trend push</span>`;
       if (noteEl) {
         noteEl.classList.add('open');
-        const isFakeout = a.res != null && a.sup != null && ((cur.high > a.res && cur.close <= a.res) || (cur.low < a.sup && cur.close >= a.sup));
-        if (isFakeout) {
-          noteEl.innerHTML = `<span class="tn-title">fakeout — stay out</span><span class="tn-sub">wick poked outside but candle closed back inside</span>`;
-        } else if (a.res != null && cur.close > a.res) {
-          noteEl.innerHTML = `<span class="tn-title">already above HIGH</span><span class="tn-sub">don't chase late — press skip for a fresh chart</span>`;
-        } else if (a.sup != null && cur.close < a.sup) {
-          noteEl.innerHTML = `<span class="tn-title">already below LOW</span><span class="tn-sub">don't chase late — press skip for a fresh chart</span>`;
-        } else {
-          noteEl.innerHTML = `<span class="tn-title">wait inside range</span><span class="tn-sub">enter only when a full candle closes outside HIGH or LOW</span>`;
-        }
+        noteEl.innerHTML = `<span class="tn-title">${tLbl.toLowerCase()} · wait</span><span class="tn-sub">no clean entry on this candle — press next</span>`;
       }
     }
   }
