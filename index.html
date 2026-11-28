@@ -1758,7 +1758,7 @@
     renderTeachOverlay();
     renderMarkers();
     renderHUD();
-    focusLatestPrice(false);
+    if (barCount > 1) focusLatestPrice(false);
     if (document.getElementById('history-layer').classList.contains('open')) {
       renderHistory();
     }
@@ -2170,7 +2170,7 @@
     renderTeachOverlay();
     renderMarkers();
     renderHUD();
-    focusLatestPrice(resetView);
+    if (resetView) focusLatestPrice(true);
     if (document.getElementById('history-layer').classList.contains('open')) {
       renderHistory();
     }
